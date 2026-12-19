@@ -42,7 +42,7 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 | Spike: row-level security on checkpoints | Met, adopted |
 | Usage contract test | **Met, live** (`tasks.py model-check`): both Gemini models, plain and streamed, priced by us equal the cost the gateway reports. Not a recorded response, so it does not run in CI; cache and thinking tokens were zero in the checked calls |
 | Model gateway profile (LiteLLM), proxy makes no attempt of its own | **Met** on Gemini (owner decision D4, 2026-12-19); retries zero in its config. No database for the proxy yet, so one key and no spend log. Its image has 4 fixable HIGH findings |
-| Langfuse trace matches the ledger; spike: Langfuse on the shared PostgreSQL | **Not built**: Langfuse Cloud chosen (D3); its keys are awaited in `.env` |
+| Langfuse trace matches the ledger; spike: Langfuse on the shared PostgreSQL | **Met** on a local Langfuse (`tasks.py trace-check`): model calls, tokens and cost of a trace equal the ledger rows of the run. Spike passed: Langfuse uses database `langfuse` on the shared PostgreSQL. Cloud keys can replace the local host and keys later |
 | Prompts module, task classification call, conversation summary | **Not built**: instructions live in the AgentSpec; classification and summary need a real model |
 | Native read tools on business data | **Partly**: `clock_now` only; the support-desk tools come with their tables (Phase 4) |
 | Static gates, image build and scan, Compose validation, OpenAPI baseline | Met |
@@ -112,7 +112,7 @@ Known shortcuts, each marked `ponytail:` in the code: read tools are run again o
 
 For finishing Phase 2:
 
-1. Langfuse Cloud keys (D3) for tracing. The provider key is there: Gemini answers through the gateway. Classification and summary calls are now possible and not built.
+1. Nothing blocks tracing or the model any more: Gemini answers through the gateway and traces go to a local Langfuse. Classification and summary calls are possible and not built.
 2. Tracing: decided 2026-12-19, Langfuse Cloud (Hobby); waiting for its keys in `.env`. RAGFlow runs locally (Phase 3) and needs Docker to have about 16 GiB; it has 11.5 GiB. Business read tools are deferred by the owner.
 3. The console cannot sign in until `platform-infra` and `platform-bff` change.
 4. Committed on 2026-12-19 as PRODUCTOPS-28, here and in `platform-db`, on branch `story/PRODUCTOPS-28` in each. Nothing is pushed, and this repository has no remote yet.
@@ -143,7 +143,7 @@ The consolidated list is in the research report, section 6. Items that gate a ph
 
 ## Test status
 
-117 tests, all passing, on 2026-12-19 (68 unit, 49 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+121 tests, all passing, on 2026-12-19 (72 unit, 49 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
 
 ## Architecture decisions
 

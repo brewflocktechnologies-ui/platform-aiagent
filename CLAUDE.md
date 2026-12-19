@@ -2,7 +2,7 @@
 
 The AI agent service of the support platform: one logical agent (LangGraph, from Phase 2) behind a FastAPI API, with a small static console. The platform root `CLAUDE.md` applies here as well; this file adds what is specific.
 
-State and next steps: `docs/PROJECT_STATUS.md`. Decisions: `docs/adr/`. The build brief is `research.txt`; the plan is `docs/IMPLEMENTATION_ROADMAP.md`. **Today: Phase 1 and most of Phase 2.** The agent runs end to end (graph, checkpoints, run lifecycle, event stream, budget ledger), on Gemini through the model gateway when `.env` has a provider key and on the mock model otherwise (always in tests). No tracing, no knowledge, no writing tools yet.
+State and next steps: `docs/PROJECT_STATUS.md`. Decisions: `docs/adr/`. The build brief is `research.txt`; the plan is `docs/IMPLEMENTATION_ROADMAP.md`. **Today: Phase 1 and most of Phase 2.** The agent runs end to end (graph, checkpoints, run lifecycle, event stream, budget ledger), on Gemini through the model gateway when `.env` has a provider key and on the mock model otherwise (always in tests). Traces go to Langfuse (local, profile `observability`, or cloud) when its keys are set. No knowledge, no writing tools yet.
 
 ## Commands
 
@@ -11,10 +11,11 @@ The database, gateway and Keycloak come from the platform stack. Start it first,
 ```powershell
 uv sync                      # Python 3.14 and dependencies
 uv run tasks.py doctor       # what `up` needs, checked one by one
-uv run tasks.py db-role      # create or update the database login agent_app (password from .env)
+uv run tasks.py db-role      # create or update the database login agent_app, and the database langfuse (passwords from .env)
 uv run tasks.py up           # build and start: http://agent.platform.localhost
 uv run tasks.py smoke        # live check through the gateway, with a real Keycloak token
 uv run tasks.py model-check   # live, costs a fraction of a cent: usage and price of every model against the gateway
+uv run tasks.py trace-check   # live: a run's trace in Langfuse against its ledger rows
 uv run tasks.py failover     # two instances; kills the one executing a run and checks the other finishes it (about a minute)
 uv run tasks.py test         # all tests (stops the running service meanwhile); pytest arguments may follow
 uv run tasks.py openapi      # rewrite docs/api/openapi.json after an intended API change

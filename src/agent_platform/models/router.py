@@ -16,7 +16,26 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 
 from agent_platform.models.metering import Meter
+from agent_platform.observability import tracing
 from agent_platform.observability.logging import log
+from agent_platform.persistence.ledger import Invocation
+
+
+def _plain(messages: list[BaseMessage]) -> list[dict[str, str]]:
+    return [{"role": m.type, "content": str(m.content)} for m in messages]
+
+
+def _ledger(billed: Invocation | None) -> dict[str, Any]:
+    """What the ledger recorded for the attempt, in the trace's words. Buckets are exclusive in both."""
+    if billed is None:
+        return {}
+    usage = {
+        "input": billed.input_tokens,
+        "output": billed.output_tokens,
+        "cache_read_input_tokens": billed.cache_read_tokens,
+        "cache_creation_input_tokens": billed.cache_write_tokens,
+    }
+    return {"usage": usage, "cost": billed.cost, "status": billed.status, "prices": billed.price_version}
 
 
 class ModelUnavailable(Exception):
@@ -83,6 +102,7 @@ class Router:
             for retry in range(self._retries + 1):
                 held = await meter.hold(name, size, max_tokens) if meter else None
                 started, shown, whole = time.monotonic(), False, None
+                traced = tracing.start("generation", name, model=name, given=_plain(messages))
                 try:
                     async with asyncio.timeout(self._timeout):
                         async for chunk in bound.astream(messages, max_tokens=max_tokens):
@@ -96,8 +116,12 @@ class Router:
                 except Exception as error:
                     spent = int((time.monotonic() - started) * 1000)
                     attempts.append(Attempt(name, len(attempts) + 1, False, spent, type(error).__name__))
-                    if meter and held:
+                    billed = (
                         await meter.settle(held, name, spent, error=error, shown=shown)
+                        if meter and held
+                        else None
+                    )
+                    traced.end(error=type(error).__name__, **_ledger(billed))
                     log.warning("model_attempt_failed", model=name, error=type(error).__name__)
                     self._failures[name] = self._failures.get(name, 0) + 1
                     if self._failures[name] >= self._trip_after:
@@ -113,8 +137,8 @@ class Router:
                 spent = int((time.monotonic() - started) * 1000)
                 usage = dict(whole.usage_metadata) if whole.usage_metadata else None
                 attempts.append(Attempt(name, len(attempts) + 1, True, spent, usage=usage))
-                if meter and held:
-                    await meter.settle(held, name, spent, usage=usage)
+                billed = await meter.settle(held, name, spent, usage=usage) if meter and held else None
+                traced.end(output=whole.text or [c["name"] for c in whole.tool_calls], **_ledger(billed))
                 message = AIMessage(
                     content=whole.content, tool_calls=whole.tool_calls, usage_metadata=whole.usage_metadata
                 )

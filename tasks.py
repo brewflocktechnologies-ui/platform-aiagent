@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
@@ -80,6 +81,12 @@ def db_role() -> None:
     settings = "".join(f"\\set {name} '{value}'\n" for name, value in quoted.items())
     sh(*PSQL, "-v", "ON_ERROR_STOP=1", stdin=settings + sql)
     print("agent_app is ready")
+    # The local Langfuse keeps its tables in its own database on the platform's server
+    if password := mine.get("LANGFUSE_DB_PASSWORD"):
+        vendor = (PLATFORM / "DB/platform-db/deploy/ops/bootstrap/vendor-databases.sql").read_text()
+        quoted_password = password.replace("'", "''")
+        sh(*PSQL, "-v", "ON_ERROR_STOP=1", stdin=f"\\set langfuse_password '{quoted_password}'\n" + vendor)
+        print("database langfuse is ready")
 
 
 def up() -> None:
@@ -405,10 +412,124 @@ def model_check() -> None:
     sys.exit(done.returncode or (0 if safe else 1))
 
 
+TRACE_CHECK = """
+import base64, json, os, sys, time, urllib.request as u, urllib.error
+from langfuse import Langfuse
+t = sys.stdin.read().strip()
+H = {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t, 'X-Tenant-ID': '%s'}
+def call(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    with u.urlopen(u.Request('http://127.0.0.1:8000/api/v1' + path, data, H), timeout=10) as r:
+        return json.loads(r.read())
+c = call('/conversations', {'title': 'trace'})['id']
+run = call('/conversations/' + c + '/messages', {'text': 'What time is it right now?'})['run_id']
+for _ in range(150):
+    time.sleep(0.4)
+    if len(call('/conversations/' + c + '/messages')) == 2: break
+keys = os.environ['LANGFUSE_PUBLIC_KEY'] + ':' + os.environ['LANGFUSE_SECRET_KEY']
+basic = base64.b64encode(keys.encode())
+url = (os.environ['LANGFUSE_HOST'] + '/api/public/v2/observations?fields=core,basic,usage,model,io&traceId='
+       + Langfuse.create_trace_id(seed=run))
+seen = []
+for _ in range(60):
+    time.sleep(2)
+    try:
+        with u.urlopen(u.Request(url, headers={'Authorization': 'Basic ' + basic.decode()}), timeout=10) as r:
+            seen = json.loads(r.read())['data']
+    except urllib.error.HTTPError:
+        continue
+    # the agent observation ends last: with it, the whole segment has arrived
+    if any(o['type'] == 'AGENT' and o.get('endTime') for o in seen): break
+g = [o for o in seen if o['type'] == 'GENERATION']
+print(json.dumps({
+    'run': run, 'conversation': c, 'observations': len(seen),
+    'sessions': sorted({o.get('sessionId') for o in seen}), 'users': sorted({o.get('userId') for o in seen}),
+    'cost': str(sum(o.get('totalCost') or 0 for o in g)), 'generations': len(g),
+    'input': sum((o.get('usageDetails') or {}).get('input', 0) for o in g),
+    'output': sum((o.get('usageDetails') or {}).get('output', 0) for o in g),
+    'models': sorted({o.get('model') for o in g}),
+    'tools': sum(o['type'] == 'TOOL' for o in seen),
+    'text': any(o.get('input') or o.get('output') for o in seen),
+}))
+"""
+
+
+def trace_check() -> None:
+    """Live: one real question with a tool call, then its trace is read back from Langfuse and compared
+    with the ledger rows of the same run."""
+    token = sh(
+        "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+    )
+    with member_tenant(token):
+        out = sh(
+            "docker",
+            "compose",
+            "exec",
+            "-T",
+            "agent-api",
+            "python",
+            "-c",
+            TRACE_CHECK % SMOKE_TENANT,
+            stdin=token,
+            quiet=True,
+        )
+        seen = json.loads(out.splitlines()[-1])
+        run_id = str(UUID(seen["run"]))
+        ledger = sh(
+            *PSQL,
+            "-v",
+            f"run={run_id}",
+            quiet=True,
+            stdin="SELECT count(*), sum(cost), sum(input_tokens), sum(output_tokens), "
+            "string_agg(DISTINCT model, ',' ORDER BY model), max(r.user_id::text) "
+            "FROM agent.model_invocation i JOIN agent.run r ON r.id = i.run_id WHERE i.run_id = :'run';",
+        ).split("|")
+    content = env_file(ROOT / ".env").get("TRACE_CONTENT", "false").lower() == "true"
+    results = {
+        f"the trace of run {run_id[:8]} was stored by Langfuse": seen["observations"] > 0,
+        f"model calls: trace {seen['generations']}, ledger {ledger[0]}": seen["generations"]
+        == int(ledger[0]),
+        f"cost: trace ${seen['cost']}, ledger ${ledger[1]}": abs(
+            Decimal(str(seen["cost"] or 0)) - Decimal(ledger[1])
+        )
+        < Decimal("0.00000001"),
+        f"tokens in/out: trace {seen['input']}/{seen['output']}, ledger {ledger[2]}/{ledger[3]}": [
+            seen["input"],
+            seen["output"],
+        ]
+        == [int(ledger[2]), int(ledger[3])],
+        "the same models": ",".join(seen["models"]) == ledger[4],
+        "the trace names the conversation as its session and the person as its user": seen["sessions"]
+        == [seen["conversation"]]
+        and seen["users"] == [ledger[5]],
+        "the tool call is in the trace": seen["tools"] >= 1,
+        f"message text in the trace only when TRACE_CONTENT is on (it is {'on' if content else 'off'})": seen[
+            "text"
+        ]
+        == content,
+    }
+    for name, ok in results.items():
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+    sys.exit(0 if all(results.values()) else 1)
+
+
 if __name__ == "__main__":
     commands = {
         f.__name__.replace("_", "-"): f
-        for f in (doctor, db_role, up, down, logs, test, check, smoke, failover, model_check, openapi)
+        for f in (
+            doctor,
+            db_role,
+            up,
+            down,
+            logs,
+            test,
+            check,
+            smoke,
+            failover,
+            model_check,
+            trace_check,
+            openapi,
+        )
     }
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit("usage: uv run tasks.py <" + " | ".join(commands) + ">")

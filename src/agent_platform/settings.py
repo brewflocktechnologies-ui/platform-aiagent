@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     model_gateway_url: str | None = None
     model_gateway_key: SecretStr | None = None
     models: str = "agents/models.yaml"
+    # Tracing to Langfuse, local or cloud. Unset: nothing is sent. Message text only when trace_content
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str | None = None
+    trace_content: bool = False
     user_daily_budget: Decimal = Decimal(5)
     tenant_daily_budget: Decimal = Decimal(50)
 

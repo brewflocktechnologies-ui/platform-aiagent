@@ -27,6 +27,7 @@ from pydantic import ValidationError
 from agent_platform.cost import Prices, Unpriced
 from agent_platform.models.metering import Meter
 from agent_platform.models.router import ModelUnavailable, Router
+from agent_platform.observability import tracing
 from agent_platform.persistence import runs
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.ledger import BudgetExceeded
@@ -224,6 +225,7 @@ def build(deps: Deps) -> StateGraph[State]:
         for d in state["calls"]:
             if d["decision"] == "allowed":
                 tool = granted[d["tool"]]
+                traced = tracing.start("tool", d["tool"], given=d["arguments"])
                 try:
                     # ponytail: read tools are simply run again on a replay. Stored results and
                     # idempotency keys come with the first tool that writes (Phase 4, tool_execution)
@@ -234,6 +236,7 @@ def build(deps: Deps) -> StateGraph[State]:
                         )
                 except Exception as error:
                     content, status = f"The tool failed: {type(error).__name__}", "error"
+                traced.end(output=content, error=None if status == "success" else content)
                 await segment.emit(
                     "tool.completed", {"call": d["id"], "tool": d["tool"], "ok": status == "success"}
                 )

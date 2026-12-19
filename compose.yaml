@@ -36,6 +36,11 @@ services:
       # Empty: the mock model answers. The agent gets the gateway's key and never a provider's (ADR-0012)
       MODEL_GATEWAY_URL: ${MODEL_GATEWAY_URL:-}
       MODEL_GATEWAY_KEY: ${LITELLM_MASTER_KEY:-}
+      # Tracing (ADR-0016). Empty: no traces are sent. The host is the local Langfuse below or Langfuse Cloud
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+      TRACE_CONTENT: ${TRACE_CONTENT:-false}
     depends_on:
       model-gateway:
         condition: service_healthy
@@ -50,6 +55,7 @@ services:
       - platform-local
       - platform-db-net
       - models
+      - tracing
     labels:
       - traefik.enable=true
       - traefik.docker.network=platform-local
@@ -92,8 +98,163 @@ services:
     networks:
       - models
 
+  # --- Langfuse, local (profile observability; ADR-0016) -------------------------------------------------
+  # The vendor's Compose file at a pinned version, changed in four ways: its PostgreSQL is the database
+  # `langfuse` on the platform's server (platform-db's vendor-databases.sql creates it), no port is
+  # published (the page is http://langfuse.platform.localhost through the gateway), its optional AI gateway
+  # is left out, and it sends no telemetry to its vendor. ClickHouse, Redis and MinIO serve Langfuse only.
+  langfuse-web:
+    profiles: [observability]
+    image: docker.langfuse.com/langfuse/langfuse:${LANGFUSE_IMAGE_TAG:-4.101.0}
+    container_name: platform-aiagent-langfuse
+    restart: unless-stopped
+    mem_limit: 1536m
+    depends_on: &langfuse-needs
+      langfuse-clickhouse: {condition: service_healthy}
+      langfuse-redis: {condition: service_healthy}
+      langfuse-minio: {condition: service_healthy}
+    environment: &langfuse-env
+      # Listen on every network of the container: it is on three, and the default is the first one only
+      HOSTNAME: 0.0.0.0
+      NEXTAUTH_URL: http://${LANGFUSE_WEB_HOST:-langfuse.platform.localhost}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-}
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@${DB_HOST:-postgres}:5432/langfuse
+      SALT: ${LANGFUSE_SALT:-}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: langfuse-redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:-}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      LANGFUSE_S3_BATCH_EXPORT_ENABLED: "false"
+      # First start only: one organisation, one project with the keys the agent uses, one person to sign in
+      LANGFUSE_INIT_ORG_ID: platform
+      LANGFUSE_INIT_ORG_NAME: Platform
+      LANGFUSE_INIT_PROJECT_ID: aiagent
+      LANGFUSE_INIT_PROJECT_NAME: AI agent
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-}
+      LANGFUSE_INIT_USER_NAME: Admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:3000/api/public/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    networks:
+      - tracing
+      - platform-local
+      - platform-db-net
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=platform-local
+      - traefik.http.routers.platform-aiagent-langfuse.rule=Host(`${LANGFUSE_WEB_HOST:-langfuse.platform.localhost}`)
+      - traefik.http.routers.platform-aiagent-langfuse.entrypoints=web
+      - traefik.http.services.platform-aiagent-langfuse.loadbalancer.server.port=3000
+
+  langfuse-worker:
+    profiles: [observability]
+    image: docker.langfuse.com/langfuse/langfuse-worker:${LANGFUSE_IMAGE_TAG:-4.101.0}
+    container_name: platform-aiagent-langfuse-worker
+    restart: unless-stopped
+    mem_limit: 1536m
+    depends_on: *langfuse-needs
+    environment: *langfuse-env
+    networks:
+      - tracing
+      - platform-db-net
+
+  langfuse-clickhouse:
+    profiles: [observability]
+    image: docker.io/clickhouse/clickhouse-server:26.3.62.3
+    container_name: platform-aiagent-langfuse-clickhouse
+    restart: unless-stopped
+    user: "101:101"
+    mem_limit: 3g
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+    volumes:
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - langfuse_clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    networks:
+      - tracing
+
+  langfuse-redis:
+    profiles: [observability]
+    image: docker.io/redis:7
+    container_name: platform-aiagent-langfuse-redis
+    restart: unless-stopped
+    mem_limit: 512m
+    command: ["--requirepass", "${LANGFUSE_REDIS_PASSWORD:-unset}", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - langfuse_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    networks:
+      - tracing
+
+  langfuse-minio:
+    profiles: [observability]
+    image: cgr.dev/chainguard/minio
+    container_name: platform-aiagent-langfuse-minio
+    restart: unless-stopped
+    mem_limit: 512m
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD:-}
+    volumes:
+      - langfuse_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+      start_period: 2s
+    networks:
+      - tracing
+
+volumes:
+  langfuse_clickhouse_data:
+  langfuse_clickhouse_logs:
+  langfuse_redis_data:
+  langfuse_minio_data:
+
 networks:
   models:
+  tracing:
   platform-local:
     external: true
     name: platform-local

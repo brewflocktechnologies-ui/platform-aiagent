@@ -14,6 +14,7 @@ from agent_platform.api.auth import TokenVerifier
 from agent_platform.cost import load_prices
 from agent_platform.models.catalogue import chains
 from agent_platform.models.router import Router
+from agent_platform.observability import tracing
 from agent_platform.observability.logging import bind_request, configure, log
 from agent_platform.persistence import checkpoints
 from agent_platform.persistence.db import create_pool
@@ -37,6 +38,14 @@ _HEADERS = {
 def create_app(settings: Settings | None = None, verifier: TokenVerifier | None = None) -> FastAPI:
     settings = settings or Settings()  # type: ignore[call-arg]  # values come from the environment
     configure(settings.log_level)
+    secret = settings.langfuse_secret_key
+    tracing.configure(
+        settings.langfuse_public_key,
+        secret.get_secret_value() if secret else None,
+        settings.langfuse_host,
+        settings.trace_content,
+        settings.environment,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -72,6 +81,7 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         if listening:
             listening.cancel()
         await saved.close()
+        tracing.shutdown()
         await pool.close()
 
     # The contract is public in local only; elsewhere it is read from the repository

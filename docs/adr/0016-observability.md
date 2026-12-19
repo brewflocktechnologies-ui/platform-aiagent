@@ -22,7 +22,7 @@ Langfuse self-hosted is v4 (seven services; vendor minimum 4 cores, 16 GiB, 100 
 
 | Option | Why not |
 |---|---|
-| Langfuse Cloud | Customer data leaves the server; an owner decision. It would remove 16 GiB from the footprint. **Chosen by the owner on 2026-12-19 (Hobby plan)** for now: traces carry ids, timings, token counts and cost; message content is not sent unless the owner decides otherwise |
+| Langfuse Cloud | Customer data leaves the server; an owner decision. It would remove 16 GiB from the footprint. The owner chose it on 2026-12-19 (Hobby plan), then asked for the local Langfuse first, with cloud keys to follow. The agent is the same for both: only the host and the keys differ. Message content is not sent unless `TRACE_CONTENT=true` |
 | Own Prometheus and Grafana in this repository | Duplicates the platform stack (ADR-0002) |
 | `/metrics` scrape endpoint | A second metrics SDK and an endpoint to protect |
 
@@ -30,3 +30,14 @@ Langfuse self-hosted is v4 (seven services; vendor minimum 4 cores, 16 GiB, 100 
 
 - The full stack does not fit a 16 GB machine (findings 05: about 32 GB, 8 vCPU, 200 GB for everything). `core` runs without Langfuse; tracing is then a no-op.
 - Backups of Langfuse are cold volume archives, owned by operations.
+
+## As built (Phase 2, 2026-12-19)
+
+- **Local Langfuse 4.101.0** in `compose.yaml`, profile `observability`: web, worker, ClickHouse, Redis, MinIO. No published port; the page is `http://langfuse.platform.localhost` through the gateway. Its PostgreSQL is the database `langfuse` on the platform's server: **the hands-on check passed** (created by `platform-db`'s `vendor-databases.sql`, migrated by Langfuse itself, PostgreSQL 18.7, UTC). Telemetry to the vendor is off; its AI gateway is left out. Measured idle: about 1.4 GiB for the five containers, against the vendor's 16 GiB minimum.
+- **Tracing is written by hand, not with the LangChain callback handler** (a change from decision 2): `observability/tracing.py` opens one `agent` observation per executing segment, one `generation` per model attempt and one `tool` per tool call. A run is one trace (its id is derived from the run id), whichever instances execute it. The reason: the numbers on a generation are then exactly the ledger's (tokens in exclusive buckets, our cost), and what text leaves is ours to decide. The cost: graph nodes are not traced as spans.
+- Each trace carries the person, the conversation as its session, the AgentSpec version, and tenant, run and attempt as metadata. Message text is sent only with `TRACE_CONTENT=true`.
+- It runs on its own tracer provider. Every call swallows its own errors; with Langfuse stopped, runs complete as usual (checked live).
+- `uv run tasks.py trace-check` asks a real question and compares the stored trace with the ledger rows of the run.
+- **Read API:** this Langfuse serves `GET /api/public/v2/observations`; the older `/api/public/traces/{id}` answers 404 ("events only").
+- **Not built:** application telemetry to the platform's Alloy (decisions 4 to 6), prompts published to Langfuse (8), `GET /admin/metrics` (9), the application trace id on the Langfuse trace.
+- **Open question for the owner of `platform-infra`:** ClickHouse, Redis and MinIO of Langfuse run from this repository's Compose file, as this ADR decided. The platform contract says a service repository holds no database container; they serve Langfuse only, but the stack could equally live in `platform-infra`.

@@ -61,7 +61,7 @@ class Meter:
         usage: dict[str, Any] | None = None,
         error: Exception | None = None,
         shown: bool = False,
-    ) -> Decimal:
+    ) -> Invocation:
         """What the attempt is charged:
         - answered with usage: the usage at the pinned prices;
         - answered without usage: the whole hold, recorded as USAGE_MISSING;
@@ -89,4 +89,4 @@ class Meter:
         # stays: the executor that took over charges it in full as ORPHANED, or the reaper does.
         async with self._write() as conn:
             await ledger.settle(conn, self._claim.tenant_id, held[0], inv)
-        return cost
+        return inv

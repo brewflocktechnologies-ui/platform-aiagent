@@ -175,3 +175,20 @@ Gemini through the LiteLLM gateway. Run on the final build.
 Observed by hand, once each, on `gemini-3.5-flash-lite`: a plain question answered; "what time is it" answered through the `clock_now` tool and a second model call; a card number and a password in the question were removed before the model saw them; an answer with a link and an image to an unlisted host lost both. Every call had a settled reservation and an `OK` invocation row with tokens and cost, and the run, user and tenant balances summed to the same amount.
 
 Not verified: cache-read and thinking tokens (zero in every checked call); a provider error, rate limit or timeout from the real provider (the router's handling is tested on the mock only); fallback to the second model live; the gateway under load; answer quality.
+
+## Phase 2, tracing, 2026-12-19
+
+Local Langfuse 4.101.0, real model.
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates | `uv run tasks.py check` | Exit 0 |
+| Tests | `uv run tasks.py test -rs` | **121 passed, 0 skipped, 0 failed** (72 unit, 49 integration) |
+| Trace against ledger, live | `uv run tasks.py trace-check` | 8 of 8 ok: 2 model calls in both; cost $0.0001555 in both; tokens 260 in, 31 out in both; same model; session is the conversation, user is the person; the tool call is in the trace; no message text (content is off) |
+| Langfuse stopped | `docker stop platform-aiagent-langfuse`, then `smoke` | 6 of 6 ok; no failed run |
+| Langfuse page through the gateway | `curl -H "Host: langfuse.platform.localhost" http://127.0.0.1/auth/sign-in` | 200 |
+| Live check, model check | `smoke`, `model-check` | 6 of 6; 7 of 7 |
+| Image scan, agent | Trivy, `HIGH,CRITICAL`, fixable | 0 findings |
+| Memory, idle | `docker stats` | Langfuse's five containers about 1.4 GiB; every container of the machine about 3.3 GiB of 17.6 GiB |
+
+Not verified: sign-in to the Langfuse page by a person; `TRACE_CONTENT=true`; a trace of a run that spans two instances or an approval; Langfuse Cloud; Langfuse's own images were not scanned; Langfuse under load or with months of data; backups.

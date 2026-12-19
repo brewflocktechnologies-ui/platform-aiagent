@@ -9,6 +9,7 @@ from langgraph.types import Command
 
 from agent_platform.cost import Prices
 from agent_platform.models.router import Router
+from agent_platform.observability import tracing
 from agent_platform.persistence import conversations, runs
 from agent_platform.persistence.checkpoints import checkpointer
 from agent_platform.persistence.db import Pool
@@ -39,6 +40,18 @@ class Agent:
         self._prices, self._budgets = prices, budgets
 
     async def __call__(self, segment: Segment) -> Outcome:
+        mine = segment.claim
+        with tracing.run(
+            mine.run_id,
+            user_id=mine.user_id,
+            conversation_id=mine.conversation_id,
+            version=self._spec.pinned,
+            tenant_id=mine.tenant_id,
+            attempt=mine.epoch,
+        ):
+            return await self._segment(segment)
+
+    async def _segment(self, segment: Segment) -> Outcome:
         mine = segment.claim
         deps = Deps(self._spec, self._router, self._tools, segment, self._pool, self._prices, self._budgets)
         async with checkpointer(self._checkpoints, mine.tenant_id, mine) as saver:
