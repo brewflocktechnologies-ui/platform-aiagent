@@ -41,7 +41,7 @@ class Agent:
     async def __call__(self, segment: Segment) -> Outcome:
         mine = segment.claim
         deps = Deps(self._spec, self._router, self._tools, segment, self._pool, self._prices, self._budgets)
-        async with checkpointer(self._checkpoints, mine.tenant_id) as saver:
+        async with checkpointer(self._checkpoints, mine.tenant_id, mine) as saver:
             graph = build(deps).compile(checkpointer=saver)
             config: Any = {"configurable": {"thread_id": str(mine.run_id)}}
             snapshot = await graph.aget_state(config)

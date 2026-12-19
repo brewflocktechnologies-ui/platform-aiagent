@@ -137,3 +137,23 @@ Run on the final build, after the last code change.
 Covered by `tests/integration/test_api_runs.py`: a member cannot read or set limits; a tenant administrator sets the limit for everyone and for one person, and the person's row wins; a tenant's owner cannot set the tenant's limit and a platform administrator can; an unknown tenant is 404; over a soft limit the answer comes with a warning; at a hard limit the call is refused before any model is called.
 
 Not verified: limits changing while many holds race (the limit is read in the holding transaction, but only the fixed-limit race is tested); the admin routes with a real Keycloak token.
+
+## Phase 2, reliability round, 2026-12-19
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates | `uv run tasks.py check` | Exit 0 |
+| Tests | `uv run tasks.py test -rs` | **114 passed, 0 skipped, 0 failed** (65 unit, 49 integration) |
+| Two instances, SIGKILL | `uv run tasks.py failover` | 8 of 8 ok, run twice. Second run: killed `platform-aiagent` while it streamed; the other instance took the run 31 s after its start (lease 30 s) and ended it 47 s after the kill. COMPLETED, one recovery counted, one answer stored, half-streamed text withdrawn once, the dead instance's model call charged as orphaned |
+| Live check and image scan | `smoke`; Trivy | 6 of 6 ok; 0 findings |
+
+New tests:
+
+| Subject | Test |
+|---|---|
+| A stale executor cannot store a checkpoint or its writes; the current one can | `test_an_executor_that_lost_its_run_cannot_store_a_checkpoint` |
+| One failing work row does not stop the sweep | `test_one_piece_of_work_that_fails_does_not_stop_the_ones_behind_it` |
+| An executor whose heartbeat fails for a whole lease stops itself | `test_an_executor_that_cannot_renew_its_lease_for_a_whole_lease_stops_itself` |
+| A live run longer than its lease is never taken over | `test_a_run_longer_than_its_lease_keeps_it_while_its_executor_lives` |
+
+This closes items 7 and 8 of the review table above. Not verified: the failover check always killed the first container (the one that received the request); a kill of the database connection only; load. The new tests were not mutation-checked.

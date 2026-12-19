@@ -3,9 +3,11 @@
 Its rules are few and fixed, so a test can say exactly what it will answer:
 - after a tool result, it reports the result;
 - asked for the time, and given the tool `clock_now`, it calls that tool;
-- otherwise it answers "Mock answer to: <the message>".
+- otherwise it answers "Mock answer to: <the message>";
+- a message that contains "slowly" is answered at two words a second, so that a run can be caught mid-answer.
 """
 
+import asyncio
 import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
@@ -61,7 +63,10 @@ class MockChatModel(BaseChatModel):
     ) -> AsyncIterator[ChatGenerationChunk]:
         whole = self._answer(messages, kwargs.get("tools", []))
         words = re.findall(r"\S+\s*", str(whole.content)) or [""]
+        slow = isinstance(messages[-1], HumanMessage) and "slowly" in str(messages[-1].content)
         for i, word in enumerate(words):
+            if slow:
+                await asyncio.sleep(0.5)
             final = i == len(words) - 1
             yield ChatGenerationChunk(
                 message=AIMessageChunk(

@@ -5,8 +5,10 @@ checkpointer works on a connection that has the tenant set for as long as one ex
 pool clears the setting when the connection comes back.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import UUID
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -15,6 +17,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from agent_platform.persistence.db import Conn, Pool
+from agent_platform.persistence.runs import Claim, LeaseLost
 from agent_platform.settings import Settings
 
 
@@ -46,9 +49,43 @@ def create_pool(settings: Settings, size: int) -> Pool:
     )
 
 
+class _Guarded(AsyncPostgresSaver):
+    """Stores a checkpoint only while the claim holds, in one transaction with the proof: an executor that
+    lost its run (its event loop stalled past the lease, say) cannot write into the thread of the one that
+    took over. The shared lock makes a takeover wait for a write in flight, and the write after it fail."""
+
+    def __init__(self, conn: Conn, claim: Claim) -> None:
+        super().__init__(conn)
+        self._own, self._claim, self._gate = conn, claim, asyncio.Lock()
+
+    @asynccontextmanager
+    async def _proved(self) -> AsyncIterator[None]:
+        mine = self._claim
+        async with self._gate, self._own.transaction():
+            cur = await self._own.execute(
+                "SELECT 1 FROM agent.run WHERE tenant_id = %s AND id = %s AND epoch = %s "
+                "AND status = 'RUNNING' FOR SHARE",
+                (mine.tenant_id, mine.run_id, mine.epoch),
+            )
+            if await cur.fetchone() is None:
+                raise LeaseLost
+            yield
+
+    async def aput(self, *args: Any, **kwargs: Any) -> Any:
+        async with self._proved():
+            return await super().aput(*args, **kwargs)
+
+    async def aput_writes(self, *args: Any, **kwargs: Any) -> None:
+        async with self._proved():
+            await super().aput_writes(*args, **kwargs)
+
+
 @asynccontextmanager
-async def checkpointer(pool: Pool, tenant_id: UUID) -> AsyncIterator[AsyncPostgresSaver]:
-    """The tenant comes from the run's own record (a claim), never from a request."""
+async def checkpointer(
+    pool: Pool, tenant_id: UUID, claim: Claim | None = None
+) -> AsyncIterator[AsyncPostgresSaver]:
+    """The tenant comes from the run's own record (a claim), never from a request. An executor passes its
+    claim; without one the saver is for reading."""
     async with pool.connection() as conn:
         await conn.execute("SELECT set_config('app.tenant_id', %s, false)", (str(tenant_id),))
-        yield AsyncPostgresSaver(conn)
+        yield _Guarded(conn, claim) if claim else AsyncPostgresSaver(conn)

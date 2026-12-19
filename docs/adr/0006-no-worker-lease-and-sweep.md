@@ -63,7 +63,8 @@ Run statuses: `queued`, `running`, `waiting_approval`, `resuming`, then terminal
 - **A cancel ends the run at once whenever nobody is executing it**: waiting, queued, resuming, or given back at a shutdown. A cancel that arrives while the executor is reaching an approval ends the run in the pause transaction, with its approvals cancelled.
 - **A database failure is not the run's failure.** The executor concludes nothing and stops; the lease runs out and the run is recovered from its checkpoint. An executor whose heartbeat has failed for a whole lease stops itself.
 - **The sweep** leaves `RECOVER` rows out when the instance is full, and one row that fails does not stop the rows behind it.
-- **Still open:** checkpoint writes are not checked against the epoch. A stale executor is stopped by its next heartbeat, but one whose event loop stalls past its lease could still store a checkpoint in a thread that another executor now owns. Not tested.
+- **Checkpoint writes prove the claim too.** The executor's checkpointer stores a checkpoint in one transaction with `SELECT … WHERE epoch = mine AND status = 'RUNNING' FOR SHARE` on the run (`persistence/checkpoints.py`). A takeover waits for a write in flight; a write after it raises `LeaseLost`.
+- **Proved with two containers:** `uv run tasks.py failover` kills the executing instance with SIGKILL mid-answer and checks that the other finishes the run once.
 - Covered by `tests/integration/test_lifecycle.py` (18 tests): two executors, a killed executor and its refused writes, lost lease, decision before, after and racing the pause, two approvals in one batch, double decision, cancel racing decide, expiry, shutdown.
 
 ## Alternatives

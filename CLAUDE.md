@@ -14,6 +14,7 @@ uv run tasks.py doctor       # what `up` needs, checked one by one
 uv run tasks.py db-role      # create or update the database login agent_app (password from .env)
 uv run tasks.py up           # build and start: http://agent.platform.localhost
 uv run tasks.py smoke        # live check through the gateway, with a real Keycloak token
+uv run tasks.py failover     # two instances; kills the one executing a run and checks the other finishes it (about a minute)
 uv run tasks.py test         # all tests (stops the running service meanwhile); pytest arguments may follow
 uv run tasks.py openapi      # rewrite docs/api/openapi.json after an intended API change
 uv run tasks.py check        # format, lint, types, import rules, advisories, Compose validity

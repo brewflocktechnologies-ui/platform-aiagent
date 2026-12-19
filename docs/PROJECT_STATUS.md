@@ -12,7 +12,7 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 
 | Part | Where | State |
 |---|---|---|
-| Run lifecycle: start, claim with epoch, heartbeat, guarded writes, pause, decide, cancel, expiry, work index and sweep | `persistence/runs.py`, `runtime/lifecycle.py` | 18 integration tests; mutations of the two central conditions are caught; reviewed independently, 7 defects fixed |
+| Run lifecycle: start, claim with epoch, heartbeat, guarded writes, pause, decide, cancel, expiry, work index and sweep | `persistence/runs.py`, `runtime/lifecycle.py` | 21 integration tests; two containers and a SIGKILL (`tasks.py failover`); mutations of the two central conditions are caught; reviewed independently, 7 defects fixed |
 | Graph: the eight nodes of ADR-0001, one interrupt, limits in state | `runtime/graph.py`, `runtime/agent.py` | Killed on entering each of 8 nodes, it completes once from the checkpoint |
 | Checkpoints under row-level security, own pool, one connection per executing run | `persistence/checkpoints.py` | ADR-0005 spike closed: it holds |
 | AgentSpec with pinned version and limits | `spec.py`, `agents/support.yaml` | Loaded at start; hash pinned on every run |
@@ -143,7 +143,7 @@ The consolidated list is in the research report, section 6. Items that gate a ph
 
 ## Test status
 
-110 tests, all passing, on 2026-12-19 (65 unit, 45 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+114 tests, all passing, on 2026-12-19 (65 unit, 49 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
 
 ## Architecture decisions
 
@@ -153,5 +153,5 @@ Index: `docs/adr/README.md`. Nineteen accepted; ADR-0002 by the owner on 2026-12
 
 1. Owner: a Plane work item, then commit this repository and the `platform-db` branch and raise its pull request; raise the `platform-infra` and `platform-bff` requests.
 2. Owner: D4 (provider key) and D3 (memory). With a key: the LiteLLM profile, a real model in the router chains, the usage contract test, classification and summary.
-3. Without either: a guard on checkpoint writes against a stale executor (ADR-0006, still open); a second container to prove two instances.
+3. Without either: nothing of the lifecycle is left open. Remaining Phase 2 items that need no key: business read tools (need a decision on which platform-core data), prompts module.
 4. Phase 3 (knowledge and memory) needs RAGFlow, which needs the memory of D3.

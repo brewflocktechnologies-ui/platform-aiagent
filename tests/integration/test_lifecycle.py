@@ -523,3 +523,65 @@ def test_an_instance_that_is_full_still_does_the_other_kinds_of_work(db: Any) ->
         assert await runs.due_work(pool, 2, False) == []
 
     db(work)
+
+
+def test_one_piece_of_work_that_fails_does_not_stop_the_ones_behind_it(
+    db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: Any) -> None:
+        raise RuntimeError("this row cannot be done")
+
+    monkeypatch.setattr("agent_platform.persistence.ledger.reap", broken)
+
+    async def work(pool: Pool) -> None:
+        async with tenant_transaction(pool, A) as conn:
+            await conn.execute(
+                "INSERT INTO agent.pending_work (tenant_id, kind, ref_id, due_at) "
+                "VALUES (%s, 'RESERVATION_REAP', gen_random_uuid(), now() - interval '1 hour')",
+                (A,),
+            )
+        executor = Runs(pool, "live", gated(asyncio.Event(), DONE))
+        run_id = await new_run(pool)  # its RECOVER row is due after the broken one
+        assert await executor.sweep_once() == 1
+        assert await status(pool, run_id) == "RUNNING"
+        await executor.shutdown()
+
+    db(work)
+
+
+def test_an_executor_that_cannot_renew_its_lease_for_a_whole_lease_stops_itself(
+    db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def away(*_: Any) -> bool:
+        raise OperationalError("the database is away")
+
+    monkeypatch.setattr(runs, "heartbeat", away)
+
+    async def work(pool: Pool) -> None:
+        executor = Runs(pool, "live", gated(asyncio.Event()), lease=0.3, heartbeat=0.1)
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        await asyncio.wait_for(executor.idle(), 3)  # the body never ends by itself
+        assert await status(pool, run_id) == "RUNNING"  # left for whoever recovers it
+
+    db(work)
+
+
+def test_a_run_longer_than_its_lease_keeps_it_while_its_executor_lives(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        async def body(_segment: Segment) -> Outcome:
+            await asyncio.sleep(2)
+            return DONE
+
+        executor = Runs(pool, "live", body, lease=0.6, heartbeat=0.2)
+        other = Runs(pool, "other", body, lease=0.6, heartbeat=0.2)
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        for _ in range(15):
+            await other.sweep_once()  # finds the run's row due again and again, and never an expired lease
+            await asyncio.sleep(0.1)
+        await executor.idle()
+        row = await fetch(pool, "SELECT status, epoch, counters FROM agent.run WHERE id = %s", run_id)
+        assert row == [{"status": "COMPLETED", "epoch": 1, "counters": {}}]
+
+    db(work)

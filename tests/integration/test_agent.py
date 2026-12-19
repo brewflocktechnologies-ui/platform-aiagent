@@ -7,12 +7,13 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from langgraph.checkpoint.base import empty_checkpoint
 from psycopg import errors
 
 from agent_platform.persistence import checkpoints, conversations, runs
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.notify import Listener
-from agent_platform.persistence.runs import Claim
+from agent_platform.persistence.runs import Claim, LeaseLost
 from agent_platform.runtime.agent import Agent
 from agent_platform.runtime.graph import TOO_LONG
 from agent_platform.runtime.lifecycle import Runs, Segment
@@ -281,5 +282,36 @@ def test_a_written_event_wakes_the_stream_of_its_conversation_only(stack: Any, s
                 assert not other.is_set()
         finally:
             listening.cancel()
+
+    stack(work)
+
+
+def test_an_executor_that_lost_its_run_cannot_store_a_checkpoint(stack: Any) -> None:
+    async def work(pool: Pool, saved: Pool, _agent: Any) -> None:
+        run_id = await ask(pool, "hello")
+        stale = await dead_claim(pool, run_id)
+        await lease_runs_out(pool, run_id)
+        async with tenant_transaction(pool, A) as conn:
+            current = await runs.claim(conn, A, run_id, "live", 30)
+        assert current is not None
+        thread: Any = {"configurable": {"thread_id": str(run_id), "checkpoint_ns": ""}}
+
+        async def stored() -> int:
+            async with tenant_transaction(pool, A) as conn:
+                cur = await conn.execute(
+                    "SELECT count(*) AS n FROM agent_checkpoint.checkpoints WHERE thread_id = %s",
+                    (str(run_id),),
+                )
+                return (await cur.fetchone())["n"]  # type: ignore[index,no-any-return]
+
+        async with checkpoints.checkpointer(saved, A, stale) as saver:
+            with pytest.raises(LeaseLost):
+                await saver.aput(thread, empty_checkpoint(), {}, {})
+            with pytest.raises(LeaseLost):
+                await saver.aput_writes(thread, [("messages", "x")], "task-1")
+        assert await stored() == 0
+        async with checkpoints.checkpointer(saved, A, current) as saver:
+            await saver.aput(thread, empty_checkpoint(), {}, {})
+        assert await stored() == 1
 
     stack(work)
