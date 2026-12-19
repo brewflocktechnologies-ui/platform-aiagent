@@ -1,0 +1,82 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+env:
+  # The platform-db commit whose schema this revision needs. Move it in the same pull request as the code
+  # that needs a newer schema; platform-db merges first.
+  PLATFORM_DB_REF: dev
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run mypy
+      - run: uv run lint-imports
+      - run: uv run pip-audit --skip-editable
+      - run: uv run pytest -q tests/unit
+      - run: docker compose config --quiet
+        env:
+          AGENT_DB_PASSWORD: ci-only
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: platform
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: brewflocktechnologies-ui/platform-db
+          ref: ${{ env.PLATFORM_DB_REF }}
+          path: platform-db
+          # A read-only token for the private schema repository, kept as a repository secret
+          token: ${{ secrets.PLATFORM_DB_TOKEN }}
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "25" }
+      - name: Schema and roles from platform-db
+        working-directory: platform-db
+        env:
+          ENVIRONMENT: local
+        run: |
+          ./gradlew --no-daemon dbMigrateAll
+          psql -h localhost -U postgres -d platform -q -v ON_ERROR_STOP=1 \
+            -v app_password=ci-only -v migrator_password=ci-only -v agent_password=ci-only \
+            -f deploy/ops/bootstrap/roles.sql
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen
+      - run: uv run pytest -q -m integration -rs
+        env:
+          AGENT_DB_PASSWORD: ci-only
+          TEST_DB_HOST: localhost
+          TEST_ADMIN_PSQL: psql -h localhost -U postgres -d platform
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t platform-aiagent:${{ github.sha }} .
+      - uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: platform-aiagent:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

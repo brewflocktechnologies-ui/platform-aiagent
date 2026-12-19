@@ -1,0 +1,62 @@
+# The agent service behind the platform's gateway. It brings no database and no gateway of its own:
+# start the platform stack first (INFRA/platform-infra: docker compose up -d, and scripts/up-local.sh identity
+# for Keycloak). No port is published; the gateway is the only way in.
+#
+#   uv run tasks.py up        http://agent.platform.localhost
+#
+# Values come from .env (copy .env.example). Later phases add the model gateway, RAGFlow and Langfuse here
+# under their own profiles.
+name: platform-aiagent
+
+services:
+  agent-api:
+    build: .
+    image: platform-aiagent:local
+    container_name: platform-aiagent
+    restart: unless-stopped
+    mem_limit: ${AGENT_API_MEM_LIMIT:-512m}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_NAME: ${DB_NAME:-platform}
+      DB_USER: agent_app
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?Set AGENT_DB_PASSWORD in .env}
+      # The issuer is the address people sign in at; the keys are fetched over the internal network.
+      AUTH_ISSUER: ${AUTH_ISSUER:-http://auth.platform.localhost/realms/platform-dev}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://platform-keycloak:8080/realms/platform-dev/protocol/openid-connect/certs}
+      # ponytail: the realm has no audience for this API yet, so it accepts the tokens platform-bff obtains
+      # (audience platform-core). Change to the agent's own audience once platform-infra adds it to the realm.
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-platform-core}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - platform-local
+      - platform-db-net
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=platform-local
+      # The console and health only. /api is not routed from outside: browsers reach it through the BFF
+      # (/bff on this host, owned by platform-bff), other services over the internal network (ADR-0014).
+      - traefik.http.routers.platform-aiagent.rule=Host(`${AGENT_HOST:-agent.platform.localhost}`) && !PathPrefix(`/api`)
+      - traefik.http.routers.platform-aiagent.entrypoints=web
+      - traefik.http.services.platform-aiagent.loadbalancer.server.port=8000
+      - traefik.http.services.platform-aiagent.loadbalancer.healthcheck.path=/readyz
+      - traefik.http.services.platform-aiagent.loadbalancer.healthcheck.interval=10s
+
+networks:
+  platform-local:
+    external: true
+    name: platform-local
+  platform-db-net:
+    external: true
+    name: platform-db_platform-db-net

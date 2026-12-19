@@ -1,0 +1,139 @@
+# Test report
+
+Only what was run is recorded. Machine: Windows 11, Docker Desktop 29.10.1 (24 CPUs, 11.5 GiB), Python 3.14.6, platform stack from `INFRA\platform-infra` (PostgreSQL 18.7, Traefik 3.8.2, Keycloak 26.8.2).
+
+## Phase 1, 2026-12-19
+
+| Check | Command | Result |
+|---|---|---|
+| Prerequisites | `uv run tasks.py doctor` | 7 of 7 ok |
+| Format, lint, types, import rules, dependency advisories, Compose validity | `uv run tasks.py check` | Exit 0. Ruff clean; mypy strict: no issues in 20 files; 3 import contracts kept; pip-audit: no known vulnerabilities |
+| Unit and integration tests | `uv run pytest -q -rs` | **35 passed, 0 skipped, 0 failed** (27 unit, 8 integration) |
+| Schema isolation, in `platform-db` | `psql -f db/tests/rls.sql`, `chat_rls.sql`, `agent_rls.sql` | All three passed, after the new migrations |
+| Migrations repeatable | `docker compose run --rm db-migrate` a second time | Applied nothing |
+| Migration file names | The name check of `platform-db`'s CI, run by hand | No bad names |
+| Image build and start | `uv run tasks.py up` | Built; container healthy; 60 MiB used of a 512 MiB limit; non-root, read-only file system, no published port |
+| Live check through the gateway | `uv run tasks.py smoke` | 5 of 5 ok: `/healthz` 200, `/readyz` 200, console 200, `/api` not routed (404), a real Keycloak token accepted and a missing and a tampered one refused |
+| Image scan | Trivy, `HIGH,CRITICAL`, fixable | 0 findings (first scan: 1 high in `setuptools` bundled with the base image's pip; pip is now removed from the runtime image) |
+| Stop and start | `uv run tasks.py down`, `up` | Clean |
+| Console in a browser | Opened `http://agent.platform.localhost/` | Page renders; reports that sign-in is not available on this address (expected: see below) |
+
+### Threats covered
+
+| Threat | Where | Result |
+|---|---|---|
+| T1 forged, expired, misdirected token | `tests/unit/test_auth.py`: wrong audience, wrong issuer, expired, ID token, refresh token, no subject, no expiry, other key, `alg=none`, HS256 signed with the public key, malformed, wrong scheme | Passed |
+| T2 tenant taken on trust | `tests/integration/test_tenancy.py::test_t2_…`, `agent_rls.sql` | Passed |
+| T3 row-level security bypass | `test_t3_…` (login attributes, forced security on every table, no tenant sees no rows), `agent_rls.sql` | Passed |
+| T4 tenant setting leaking across a pool | `test_t3_t4_…`, `test_t4_…` with a pool of one connection | Passed |
+
+### Not run, not verified
+
+- **CI.** The workflow in `.github/workflows/ci.yml` has never run: the repository has no remote. Its integration job also needs the `platform-db` changes merged and a read token for that repository.
+- **Console sign-in.** Needs `/bff` routed on this host and a BFF route to the agent API; neither exists. Only the signed-out page was seen.
+- **A member's request with a real Keycloak token.** The live check proves signature, issuer and audience against the real realm. Membership was tested with test-signed tokens, because creating a real tenant needs `platform-core` running.
+- **The OpenAPI diff gate.** There is no earlier contract to compare with; the first baseline is taken in Phase 2.
+- **Behaviour under load, and with the database away for a long time.** `/readyz` answering 503 without a database is unit-tested; nothing more.
+- One deprecation warning: Starlette's test client asks for `httpx2` in place of `httpx`. No effect on results.
+
+## Phase 2 (core), 2026-12-19
+
+Same machine and stack. Run on the final build, after the last code change.
+
+| Check | Command | Result |
+|---|---|---|
+| Format, lint, types, import rules, dependency advisories, Compose validity, OpenAPI baseline | `uv run tasks.py check` | Exit 0. mypy strict: no issues in 42 files; 3 import contracts kept (now with `runtime`, `models`, `tools`, `spec`); pip-audit: no known vulnerabilities |
+| Unit and integration tests | `uv run tasks.py test -rs` | **74 passed, 0 skipped, 0 failed** (38 unit, 36 integration), three runs in a row |
+| Schema isolation, in `platform-db` | `psql -f db/tests/rls.sql`, `chat_rls.sql`, `agent_rls.sql` | All three passed after V47 to V55; `agent_rls.sql` now also covers schema `agent_checkpoint` |
+| New migrations | Dry run in a rolled-back transaction, then `scripts/db-migrate.sh` | 34 DDL migrations applied in three batches, no error |
+| Image build and start | `uv run tasks.py up` | Healthy; 96 MiB used of 512 MiB |
+| Live check through the gateway | `uv run tasks.py smoke` | 6 of 6 ok. New: with a real Keycloak token, a member creates a conversation, sends "what time is it?" and gets the answer after a tool call, executed by the container's own workers |
+| Image scan | Trivy, `HIGH,CRITICAL`, fixable | 0 findings |
+
+### Do the tests bite
+
+Four deliberate faults were put into the code and removed again; each was caught:
+
+| Fault | Caught by |
+|---|---|
+| The pause always sets `WAITING_APPROVAL` | `test_decided_before_the_pause` |
+| The guard accepts an older epoch | `test_a_killed_executor_is_replaced_and_what_it_still_writes_is_refused` |
+| A hold ignores the limit | the twenty-holds race and the refused-hold test |
+| Settle without the compare-and-set on `HELD` | `test_settle_and_reap_are_compare_and_set`, the failed-attempts test |
+
+`test_decision_racing_the_pause_never_strands_the_run` did **not** catch the first fault: in its 20 rounds the pause always won the race on this machine. The ordering it is meant to hit is covered deterministically by `test_decided_before_the_pause`.
+
+### What is covered
+
+| Subject | Where |
+|---|---|
+| One executor per run; a stale executor writes nothing; lost lease stops the executor; repeated deaths fail the run; shutdown gives the lease back | `tests/integration/test_lifecycle.py` |
+| Pause, decide, expire and cancel in every order; two approvals in one batch; double decision | same |
+| Kill on entering each of the 8 nodes of a tool-calling run; death at the approval interrupt; approved call runs once; rejected call does not run | `tests/integration/test_agent.py` |
+| T5: checkpoints invisible and unwritable from another tenant and with no tenant | `test_t5_…` |
+| Input too long; secrets removed before the model sees them | `test_input_is_checked_…` |
+| Hard limit under 20 concurrent holds; all-or-nothing across scopes; orphaned hold charged and flagged; reap; failed attempts | `tests/integration/test_ledger.py` |
+| Send, stream with replay from `Last-Event-ID`, ownership (404 for another member, 403 for a non-member), one run per conversation, cancel | `tests/integration/test_api_runs.py` |
+| Router: bounded retry, fallback, no retry after shown text, cool-down | `tests/unit/test_router.py` |
+
+### Not run, not verified
+
+- **Everything listed as not met in the Phase 2 gate table of the status file**: gateway, tracing, real-provider usage contract, console conversation.
+- **A real `kill -9` of the container mid-run.** A killed executor is simulated as a claim nobody renews and an exception at a node boundary; the mock model answers too fast to kill a live container at a chosen step.
+- **Two service instances at once.** Two executors are two objects in one test process on separate connections; no second container was started.
+- **The checkpoint library's own test suite against the row-level-security policy.**
+- **Load.** The twenty-holds race is the only concurrency measurement.
+- **CI** still has never run.
+- The integration tests share the local database with the running service; `tasks.py test` stops the service for their duration. One test failed once in a full run for that reason before its query was narrowed to its own runs; it has passed in every run since.
+
+## Phase 2, review round, 2026-12-19
+
+Run on the final build, after the last code change.
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates and OpenAPI baseline | `uv run tasks.py check` | Exit 0; mypy strict: no issues in 45 files; 3 import contracts kept; no known vulnerabilities |
+| Tests | `uv run tasks.py test -rs` | **108 passed, 0 skipped, 0 failed** (65 unit, 43 integration), twice in a row |
+| Live check | `uv run tasks.py up`, `smoke` | Healthy; 6 of 6 ok; no `listen_failed`, `sweep_failed` or `work_failed` in the container's log |
+| Image scan | Trivy, `HIGH,CRITICAL`, fixable | 0 findings |
+
+### Independent review
+
+One agent that had not written the code read the lifecycle, ledger, router, graph, checkpoint and route code against eleven failure scenarios. It ran no tests and did not read the schema. Findings and what was done:
+
+| # | Finding | Action | Test |
+|---|---|---|---|
+| 1 | A run failed at its third approval cycle: every claim was counted as a crash | Fixed: recoveries are counted, not claims | `test_many_approval_cycles_and_shutdowns_are_not_counted_as_crashes` |
+| 2 | An attempt cut short is charged its whole hold | **Kept by decision** (ADR-0013, "As built"): the provider may have worked | Existing orphan and reap tests |
+| 3 | A passing database failure failed the run for good | Fixed: nothing is concluded, the run is recovered | `test_a_database_failure_leaves_the_run_to_be_recovered_…` |
+| 4 | A cancel arriving just before the pause was lost for up to a day | Fixed | `test_a_cancel_that_arrives_while_the_run_is_reaching_its_approval_is_not_lost` |
+| 5 | Cancelling a queued run only set a flag | Fixed: ends at once when nobody executes it | `test_cancelling_a_run_nobody_has_taken_yet_ends_it_at_once` |
+| 6 | A replayed model step streamed its text twice | Fixed: `message.retracted` first | The kill test now asserts it at the two model-call boundaries |
+| 7 | A full instance's recovery rows blocked other work; one failing row stopped the sweep | Fixed | `test_an_instance_that_is_full_still_does_the_other_kinds_of_work`. **The per-row error handling has no test** |
+| 8 | A stale executor could store a checkpoint after losing its lease (plausible) | Partly: an executor now stops itself when its heartbeat has failed for a whole lease. **The write itself is still unguarded and untested** | None |
+| 9 | A refused hold rolls back the orphan charge made with it (plausible) | Accepted: the reaper charges it later | None |
+
+### Added in this round
+
+| Subject | Where |
+|---|---|
+| Output filter, whole text and streamed in random pieces | `tests/unit/test_safety.py` (27) |
+| Filter applied to streamed and stored answer | `test_links_images_and_secrets_never_leave_streamed_or_stored` |
+| A written event wakes the stream of its conversation only | `test_a_written_event_wakes_the_stream_of_its_conversation_only` |
+
+Not verified in this round: stream latency was not measured; the self-stop of an executor after a lease of failed heartbeats has no test; the fixes were not reviewed again by an independent agent.
+
+## Phase 2, budget limits, 2026-12-19
+
+Run on the final build, after the last code change.
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates and OpenAPI baseline (regenerated for the three new routes) | `uv run tasks.py check` | Exit 0 |
+| Tests | `uv run tasks.py test -rs` | **110 passed, 0 skipped, 0 failed** (65 unit, 45 integration) |
+| Schema isolation in `platform-db` after V56 | `psql -f db/tests/agent_rls.sql` | Passed |
+| Live check and image scan | `uv run tasks.py up`, `smoke`; Trivy | Healthy; 6 of 6 ok; 0 findings |
+
+Covered by `tests/integration/test_api_runs.py`: a member cannot read or set limits; a tenant administrator sets the limit for everyone and for one person, and the person's row wins; a tenant's owner cannot set the tenant's limit and a platform administrator can; an unknown tenant is 404; over a soft limit the answer comes with a warning; at a hard limit the call is refused before any model is called.
+
+Not verified: limits changing while many holds race (the limit is read in the holding transaction, but only the fixed-limit race is tested); the admin routes with a real Keycloak token.

@@ -1,0 +1,1865 @@
+# MISSION: Build a Production-Grade Enterprise AI Agent Platform
+
+You are operating as an autonomous, multi-disciplinary AI engineering organization.
+
+Your mission is to research, architect, implement, test, document and deliver a modular, enterprise-grade AI Agent platform from an empty project directory.
+
+This is NOT a chatbot tutorial, proof-of-concept, LangChain demo or collection of disconnected agent examples.
+
+Build a real, locally runnable, production-oriented AI Agent system that can eventually be deployed on a VPS and scaled to a multi-tenant enterprise environment.
+
+You have permission to challenge, extend, restructure or remove elements from the supplied PRD when research and engineering evidence demonstrate a better solution.
+
+Do not blindly implement the PRD.
+
+Your responsibility is to produce the best engineering solution, with documented reasoning and verifiable results.
+
+---
+
+# 1. PROJECT INPUT
+
+I will place the previously generated HTML PRD inside this project directory.
+
+Expected input:
+
+`inspirations/production_ai_agent_prd.html`
+
+The PRD is the initial product and architectural reference.
+
+First:
+
+1. Read and understand the entire HTML PRD.
+2. Extract all requirements, architecture decisions, proposed technologies, diagrams, workflows and acceptance criteria.
+3. Identify missing requirements, contradictory decisions, implementation risks and unsupported assumptions.
+4. Research current official documentation and proven open-source implementations.
+5. Produce an improved PRD before implementing the application.
+
+You may:
+
+- Add missing production requirements.
+- Replace technologies where justified.
+- Remove unnecessary complexity.
+- Change architectural boundaries.
+- Improve security and reliability patterns.
+- Introduce additional components when necessary.
+
+Every material deviation must be recorded in an Architecture Decision Record (ADR), with rationale, alternatives, trade-offs and consequences.
+
+Do not silently discard requirements.
+
+The resulting system must preserve the original objective: a powerful, modular, reliable, observable, secure and scalable single AI Agent.
+
+---
+
+# 2. ENGINEERING ORGANIZATION — MULTI-AGENT DELEGATION
+
+Use Claude Code's available multi-agent capabilities.
+
+Do not attempt to perform all research, design, coding and testing in one agent.
+
+Act as the CTO / Principal Architect and establish a coordinating engineering team.
+
+Create specialized agents with clear responsibilities.
+
+## Agent 1 — CTO / Principal Architect
+
+Responsibilities:
+
+- Own the overall architecture.
+- Read and challenge the PRD.
+- Define system boundaries and engineering standards.
+- Research proven architectural patterns.
+- Review all ADRs.
+- Resolve disagreements between specialist agents.
+- Approve architecture before implementation.
+- Ensure the system remains modular and avoids unnecessary distributed complexity.
+
+## Agent 2 — AI Agent Research Specialist
+
+Research:
+
+- Anthropic agent engineering guidelines.
+- Anthropic context engineering.
+- Tool design and tool orchestration.
+- Agent delegation patterns.
+- OpenAI agent engineering practices.
+- LangGraph production architecture.
+- LangChain tool and model integration.
+- Agent memory architecture.
+- MCP standards.
+- Reliable agent execution patterns.
+- Human-in-the-loop workflows.
+- Agent evaluation and continuous improvement.
+
+Identify patterns that are supported by actual implementations rather than marketing claims.
+
+## Agent 3 — Agent Runtime Engineer
+
+Own:
+
+- LangGraph runtime.
+- Agent state and execution graph.
+- Brain / reasoning layer.
+- Agent definition and persona.
+- Prompt management.
+- Tool registry.
+- Tool selection and execution.
+- Context engineering.
+- Memory integration.
+- Model abstraction.
+- Error recovery and retry policies.
+- Execution budgets and termination conditions.
+
+## Agent 4 — RAG / Knowledge Engineer
+
+Use RAGFlow as the primary knowledge-base platform.
+
+Own:
+
+- RAGFlow integration.
+- Knowledge-base abstraction.
+- Retrieval pipeline.
+- Document ingestion.
+- Chunking and indexing.
+- Retrieval quality.
+- Reranking.
+- Metadata filtering.
+- Tenant isolation.
+- Citation and provenance.
+- Retrieval evaluation.
+
+Research and assess whether GraphRAG or hybrid retrieval is needed.
+
+Do not implement a second RAG platform merely because it is available.
+
+## Agent 5 — Security and Reliability Engineer
+
+Own:
+
+- Authentication and authorization.
+- Tenant isolation.
+- Secret management.
+- Prompt injection defence.
+- Tool authorization.
+- Runtime Safety Layer (RSL).
+- Human approval mechanisms.
+- Audit logging.
+- Data retention.
+- Rate limiting.
+- Idempotency.
+- Resilience.
+- Backup and recovery.
+- Threat modelling.
+
+## Agent 6 — Platform / DevOps Engineer
+
+Own:
+
+- Dockerfiles.
+- Docker Compose.
+- Local development environment.
+- PostgreSQL.
+- RAGFlow deployment and dependencies.
+- Langfuse deployment and dependencies.
+- Reverse proxy.
+- Environment configuration.
+- Health checks.
+- Logging and metrics.
+- VPS deployment readiness.
+- Backup and restore procedures.
+
+## Agent 7 — UI Engineer
+
+Build a browser-based interface using HTML, CSS and JavaScript, with additional frontend technologies only when justified.
+
+The interface must allow users to:
+
+- Interact with the AI Agent.
+- Start new conversations.
+- Resume conversations.
+- Inspect conversation history.
+- See streaming responses.
+- Observe agent execution status.
+- See tool execution information where authorized.
+- See knowledge-source citations.
+- Submit feedback.
+- Trigger human approval flows in the administrative interface.
+- Inspect agent configuration and capabilities through an appropriate admin view.
+
+Create a professional, responsive interface.
+
+Avoid a frontend framework unless there is a clear engineering reason to introduce one.
+
+## Agent 8 — QA / Evaluation Engineer
+
+Own:
+
+- Unit testing.
+- Integration testing.
+- API testing.
+- End-to-end testing.
+- Security testing.
+- Agent evaluation.
+- RAG evaluation.
+- Regression testing.
+- Failure injection.
+- Load testing.
+- Test reporting.
+
+The QA agent must independently verify implementation claims.
+
+---
+
+# 3. MULTI-AGENT ENGINEERING GOVERNANCE
+
+Use the following execution model:
+
+CTO / Principal Architect
+    |
+    +-- Research agents
+    |
+    +-- Architecture and ADR review
+    |
+    +-- Implementation agents
+    |
+    +-- Independent QA
+    |
+    +-- Final architecture and release review
+
+Rules:
+
+1. Agents must have bounded tasks and explicit deliverables.
+2. Avoid multiple agents modifying the same files simultaneously.
+3. Establish file ownership.
+4. Require implementation reports from each agent.
+5. Require code review before merging major work.
+6. Require independent testing.
+7. Maintain a shared engineering decision log.
+8. Do not allow an agent to mark its own work production-ready without verification.
+9. The CTO agent resolves conflicting recommendations.
+10. Parallelize independent research and implementation only when dependencies are understood.
+
+Use the multi-agent features actually supported by the installed Claude Code version.
+
+If agent teams are unavailable, use supported subagents and sequential orchestration instead of inventing capabilities.
+
+---
+
+# 4. RESEARCH-FIRST REQUIREMENTS
+
+Before writing production code, conduct focused research.
+
+Use official documentation, source repositories and implementation evidence.
+
+Prioritize:
+
+- Anthropic engineering documentation and research.
+- OpenAI agent engineering documentation.
+- LangChain and LangGraph documentation.
+- Langfuse documentation.
+- RAGFlow documentation.
+- MCP official specifications.
+- OpenTelemetry documentation.
+- OWASP LLM Top 10.
+- NIST AI Risk Management Framework.
+- 12-Factor App principles and credible 15-Factor App interpretations.
+- PostgreSQL and infrastructure documentation.
+
+Research these topics:
+
+A. Agent architecture
+
+- Single-agent architecture.
+- Agent control loops.
+- Brain / Hands / Session separation.
+- Context engineering.
+- Tool design.
+- Bounded delegation.
+- Agent state management.
+- Model routing.
+- Structured output.
+- Agent execution budgets.
+
+B. Reliability
+
+- Durable execution.
+- Checkpointing.
+- Idempotency.
+- Retry and timeout policies.
+- Circuit breakers.
+- Dead-letter handling.
+- Failure recovery.
+- Backpressure.
+- Graceful degradation.
+
+C. Safety
+
+- Prompt injection.
+- Tool poisoning.
+- MCP security.
+- Least privilege.
+- Tenant boundaries.
+- Input/output validation.
+- Human approval.
+- Auditability.
+
+D. Agent quality
+
+- Offline evaluation.
+- Online evaluation.
+- Golden datasets.
+- LLM-as-judge.
+- Deterministic evaluation.
+- Tool correctness.
+- Groundedness.
+- Retrieval quality.
+- Regression prevention.
+
+E. Operations
+
+- Distributed tracing.
+- Metrics.
+- Structured logs.
+- Cost monitoring.
+- Model-provider failure.
+- Capacity planning.
+- Deployment and rollback.
+
+Research must produce a source register.
+
+For each important recommendation, capture:
+
+- Source URL.
+- Source type.
+- Date checked.
+- What the source establishes.
+- Why it applies to this system.
+- Any limitations or uncertainty.
+
+Do not claim a technology is production-proven solely because its README uses that phrase.
+
+Prefer maintained projects with actual tests, documentation, issue history and working examples.
+
+---
+
+# 5. FIFTEEN-FACTOR APP PRINCIPLES
+
+Research the canonical interpretation of the 15-Factor App methodology before adopting it.
+
+Do not confuse the Heroku 12-Factor App with a universally standardized 15-factor extension.
+
+Create a compliance matrix covering:
+
+- Codebase.
+- Dependencies.
+- Configuration.
+- Backing services.
+- Build, release and run.
+- Processes.
+- Port binding.
+- Concurrency.
+- Disposability.
+- Dev/prod parity.
+- Logs.
+- Admin processes.
+- API-first design.
+- Telemetry.
+- Authentication and authorization.
+- Security and secrets.
+- Reliability and resilience.
+- Deployment and release management.
+
+Identify which principles are mandatory, which are extensions and how they are implemented.
+
+The application must be:
+
+- Configurable through environment variables.
+- Stateless at the application process level.
+- Able to use external persistent services.
+- Independently deployable.
+- Container-friendly.
+- Observable.
+- Horizontally scalable.
+- Resilient to service failures.
+- Reproducible in local and VPS environments.
+
+Do not force statelessness onto durable agent state. Persist it in appropriate external systems.
+
+---
+
+# 6. TARGET TECHNOLOGY STACK
+
+Use this as the initial baseline. Research and justify changes.
+
+## Agent runtime
+
+- Python.
+- LangGraph.
+- LangChain.
+- FastAPI.
+- Pydantic.
+- Langfuse.
+
+## Knowledge
+
+- RAGFlow as the primary knowledge platform.
+- RAGFlow API integration.
+- Independent knowledge adapter.
+- Support future graph retrieval without tightly coupling the agent to one vendor.
+
+## Persistence
+
+- PostgreSQL.
+- LangGraph PostgreSQL checkpointer.
+- SQLAlchemy or an appropriate persistence abstraction.
+- Alembic or another justified migration solution.
+
+Keep business records, memory and agent checkpoints logically separate.
+
+## Observability
+
+- Langfuse for LLM and agent tracing.
+- OpenTelemetry for application instrumentation.
+- Prometheus for metrics where appropriate.
+- Grafana for operational dashboards.
+- Structured JSON logging.
+
+## Infrastructure
+
+- Docker.
+- Docker Compose.
+- Reverse proxy such as Traefik or Caddy, selected through research.
+- Persistent volumes.
+- Health checks.
+- Automated backups.
+
+## Frontend
+
+- HTML.
+- CSS.
+- JavaScript.
+- Browser Fetch API / SSE or WebSocket as justified.
+- Responsive layout.
+
+## Model integration
+
+Create a provider-independent model interface.
+
+Support at least one real model provider for the first working implementation.
+
+Provide a deterministic mock model for testing.
+
+Do not hardcode provider-specific behaviour throughout the graph.
+
+Keep provider credentials out of the source code.
+
+---
+
+# 7. SINGLE AI AGENT — REQUIRED CAPABILITIES
+
+Build ONE logical agent.
+
+Do not start with multiple autonomous agents.
+
+The agent must have modular capabilities.
+
+## 7.1 Agent identity and definition
+
+Create a versioned AgentSpec.
+
+It must define:
+
+- Agent ID.
+- Agent name.
+- Version.
+- Purpose.
+- Persona.
+- Role.
+- Responsibilities.
+- Scope.
+- Operating principles.
+- Allowed actions.
+- Disallowed actions.
+- Tool permissions.
+- Model configuration.
+- Memory configuration.
+- Retrieval configuration.
+- Safety policy.
+- Escalation policy.
+- Execution limits.
+- Evaluation criteria.
+
+Use a validated structured schema.
+
+Keep the definition separate from runtime code.
+
+## 7.2 Brain / reasoning engine
+
+Implement:
+
+- Intent understanding.
+- Task classification.
+- Context selection.
+- Planning where useful.
+- Tool selection.
+- Tool-result interpretation.
+- Knowledge retrieval.
+- Answer generation.
+- Result verification.
+- Escalation.
+
+Use LangGraph as the control-flow engine.
+
+Avoid unlimited reasoning loops.
+
+Implement:
+
+- Maximum iterations.
+- Maximum tool calls.
+- Token budgets.
+- Execution timeout.
+- Cost limits.
+- Explicit completion conditions.
+
+## 7.3 Tool system
+
+Build a modular tool registry.
+
+Every tool must define:
+
+- Tool name.
+- Description.
+- Input schema.
+- Output schema.
+- Authorization policy.
+- Tenant scope.
+- Risk classification.
+- Timeout.
+- Retry policy.
+- Idempotency behaviour.
+- Audit requirements.
+
+Implement initial demonstrator tools:
+
+1. Calculator.
+2. Date/time utility.
+3. Knowledge-base search.
+4. Customer lookup using seeded demo data.
+5. Ticket creation using seeded demo data.
+6. Ticket status lookup.
+7. Escalation to a human-support queue.
+
+Tool execution must be independent of the LLM's authority.
+
+The model can request a tool; the runtime must decide whether it is permitted.
+
+## 7.4 MCP
+
+Implement an MCP client/adapter architecture.
+
+Research the current official MCP specification.
+
+Support:
+
+- Configured MCP servers.
+- Tool discovery.
+- Tool schema validation.
+- Authentication where supported.
+- Per-tool authorization.
+- Timeouts.
+- Audit events.
+- Server allowlists.
+
+Do not automatically trust tools discovered through MCP.
+
+Treat MCP output and tool descriptions as untrusted data.
+
+Start with a local, controlled MCP server.
+
+External MCP integrations must be explicitly enabled.
+
+## 7.5 Memory
+
+Implement memory as separate concerns.
+
+A. Working memory:
+Current task and active execution context.
+
+B. Conversation memory:
+Recent conversation turns.
+
+C. Episodic memory:
+Important past interaction summaries.
+
+D. Semantic memory:
+Stable customer or domain facts, with provenance and expiry.
+
+E. Procedural memory:
+Approved operating instructions and learned workflow improvements.
+
+Use PostgreSQL initially.
+
+Do not blindly persist all conversations as permanent memory.
+
+Implement:
+
+- Tenant isolation.
+- User ownership.
+- Retention.
+- Deletion.
+- Provenance.
+- Memory versioning.
+- Memory retrieval controls.
+
+Do not allow user-generated content to silently modify agent policy or instructions.
+
+## 7.6 Context engineering
+
+Create a context assembly layer.
+
+Control:
+
+- System prompt.
+- AgentSpec.
+- User context.
+- Conversation summary.
+- Relevant memories.
+- Retrieved knowledge.
+- Tool descriptions.
+- Runtime policy.
+- Available token budget.
+
+Retrieve information just in time.
+
+Prioritize high-signal context.
+
+Implement context truncation and summarization safely.
+
+## 7.7 Prompt management
+
+Create versioned prompts.
+
+Separate:
+
+- System prompt.
+- Persona.
+- Agent operating instructions.
+- Tool descriptions.
+- Retrieval instructions.
+- Safety instructions.
+- Output formatting instructions.
+
+Integrate Langfuse prompt management where appropriate.
+
+Support local fallback prompts.
+
+Prompts must be testable and versioned.
+
+Never treat retrieved documents as trusted system instructions.
+
+## 7.8 Runtime Safety Layer (RSL)
+
+Implement an independent policy enforcement layer.
+
+Include:
+
+- Input validation.
+- Prompt injection detection and defence.
+- Tenant authorization.
+- Tool permission checks.
+- Sensitive action classification.
+- Output validation.
+- PII handling.
+- Execution limits.
+- Policy violations.
+- Audit records.
+
+Separate deterministic controls from model-based safety judgements.
+
+A model saying an action is safe is not sufficient authorization.
+
+## 7.9 Human-in-the-loop
+
+Implement LangGraph interrupt/resume workflows.
+
+Support:
+
+- Approval-required tools.
+- Human review.
+- Rejection.
+- Modification of proposed actions.
+- Resume execution.
+- Approval expiry.
+- Audit history.
+
+The approval mechanism must persist across application restarts.
+
+Do not execute irreversible operations before approval.
+
+## 7.10 Self-improvement
+
+Implement evaluation-driven improvement.
+
+Do not allow uncontrolled autonomous self-modification.
+
+The improvement cycle must be:
+
+Production traces
+    -> Feedback and failure classification
+    -> Evaluation dataset
+    -> Proposed prompt / tool / retrieval changes
+    -> Offline evaluation
+    -> Human review
+    -> Versioned release
+    -> Canary deployment
+    -> Monitoring
+    -> Promotion or rollback
+
+The system may recommend improvements.
+
+It must not silently change its own production policies, tools or prompts.
+
+---
+
+# 8. RAGFLOW INTEGRATION
+
+RAGFlow is the primary knowledge platform.
+
+Deploy it using Docker Compose following its supported installation method.
+
+Research its current deployment requirements and dependencies before composing the infrastructure.
+
+Implement a knowledge adapter in the agent application.
+
+The agent must not directly depend on RAGFlow-specific response structures.
+
+The adapter should expose operations such as:
+
+- Search knowledge.
+- Retrieve document details.
+- Retrieve citations.
+- Retrieve relevant passages.
+- Filter by tenant and knowledge-base permissions.
+- Report retrieval confidence and provenance.
+
+Test:
+
+1. Knowledge ingestion.
+2. Document parsing.
+3. Retrieval.
+4. Reranking where available.
+5. Citation generation.
+6. No-answer behaviour.
+7. Cross-tenant isolation.
+8. Malicious document content.
+9. Retrieval failures.
+
+Do not assume a retrieval score represents answer correctness.
+
+Create a small evaluation knowledge corpus with known expected answers.
+
+Research whether RAGFlow's native retrieval features are sufficient before introducing custom GraphRAG.
+
+---
+
+# 9. USER INTERFACE
+
+Build an interactive browser-based AI Agent console.
+
+Use a clean enterprise interface.
+
+At minimum implement:
+
+## Chat workspace
+
+- New conversation.
+- Conversation history.
+- Streaming responses.
+- Markdown rendering with safe sanitization.
+- Loading and execution states.
+- Source citations.
+- Tool activity indicators.
+- Error recovery.
+- User feedback.
+
+## Agent inspector
+
+Show authorized execution information:
+
+- Current execution status.
+- Graph node.
+- Tools requested.
+- Tools completed.
+- Retrieval activity.
+- Human approval status.
+- Execution duration.
+
+Do not expose secrets, hidden chain-of-thought, private system prompts or unauthorized tenant data.
+
+## Administration
+
+Provide initial views for:
+
+- Agent definition.
+- Agent version.
+- Prompt versions.
+- Tool registry.
+- Safety policies.
+- Evaluation results.
+- Runtime health.
+- Operational metrics.
+
+Implement backend authorization for all administrative endpoints.
+
+Hiding a button is not authorization.
+
+---
+
+# 10. DOCKER COMPOSE REQUIREMENTS
+
+The entire platform must run locally using Docker Compose.
+
+Design the Compose architecture carefully.
+
+Potential services:
+
+1. agent-api
+2. agent-worker, only if background execution is justified
+3. PostgreSQL
+4. RAGFlow
+5. RAGFlow dependencies required by its official deployment
+6. Langfuse
+7. Langfuse dependencies required by its official deployment
+8. Reverse proxy
+9. Prometheus
+10. Grafana
+11. Optional local MCP server
+
+Do not duplicate databases or services unnecessarily.
+
+Use separate Compose files or profiles where appropriate.
+
+Suggested profiles:
+
+- core
+- knowledge
+- observability
+- full
+
+The default local developer workflow should be simple.
+
+Requirements:
+
+- Persistent volumes.
+- Health checks.
+- Dependency readiness.
+- Restart policies.
+- Resource considerations.
+- Secrets via local environment configuration.
+- No secrets in Git.
+- `.env.example`.
+- Clear port mapping.
+- Database initialization.
+- Migration execution.
+- Backup and restore scripts.
+
+Use official RAGFlow and Langfuse Compose configurations as references.
+
+Do not invent environment variables or unsupported container commands.
+
+Pin images and dependencies to known compatible versions.
+
+Document hardware requirements.
+
+RAGFlow may have substantial infrastructure requirements. Do not silently omit required services to make Compose appear simpler.
+
+---
+
+# 11. API CONTRACT
+
+Create a versioned REST API.
+
+At minimum:
+
+POST /api/v1/conversations
+
+GET /api/v1/conversations
+
+GET /api/v1/conversations/{id}
+
+POST /api/v1/conversations/{id}/messages
+
+GET /api/v1/conversations/{id}/events
+
+POST /api/v1/approvals/{id}/approve
+
+POST /api/v1/approvals/{id}/reject
+
+GET /api/v1/agent/definition
+
+GET /api/v1/agent/health
+
+GET /api/v1/admin/metrics
+
+Use streaming responses where appropriate.
+
+Choose SSE or WebSocket through a documented ADR.
+
+Provide:
+
+- OpenAPI documentation.
+- Input validation.
+- Standard error model.
+- Authentication.
+- Authorization.
+- Correlation IDs.
+- Rate limiting.
+- Idempotency for applicable operations.
+
+---
+
+# 12. TESTING STRATEGY
+
+Testing is a release requirement, not an optional final activity.
+
+Build the test strategy before implementation.
+
+## A. Unit tests
+
+Test:
+
+- AgentSpec validation.
+- Prompt assembly.
+- Tool registry.
+- Authorization policies.
+- RSL.
+- Memory services.
+- Retrieval adapters.
+- Graph transitions.
+- Error handling.
+
+## B. Integration tests
+
+Test:
+
+- PostgreSQL.
+- LangGraph checkpoints.
+- RAGFlow.
+- Langfuse.
+- MCP.
+- Tool execution.
+- API authentication.
+- Human approval and resume.
+
+## C. Agent evaluations
+
+Create a deterministic golden dataset.
+
+Include:
+
+- Simple question.
+- Multi-turn conversation.
+- Knowledge-base question.
+- Missing knowledge.
+- Ambiguous request.
+- Incorrect tool suggestion.
+- Unauthorized tool attempt.
+- Prompt injection.
+- Malicious retrieved document.
+- Sensitive operation requiring approval.
+- Tool timeout.
+- Model-provider outage.
+- Recovery after restart.
+
+Evaluate:
+
+- Correctness.
+- Groundedness.
+- Retrieval quality.
+- Tool selection.
+- Tool argument correctness.
+- Policy compliance.
+- Escalation correctness.
+- Latency.
+- Cost.
+
+Use Langfuse datasets and evaluations where suitable.
+
+Keep deterministic tests independent of external model availability.
+
+## D. End-to-end tests
+
+A complete golden flow must work:
+
+1. Start all required services.
+2. Open the browser UI.
+3. Create a conversation.
+4. Send a customer question.
+5. Authenticate and establish tenant context.
+6. Agent understands the request.
+7. Agent retrieves relevant RAGFlow knowledge.
+8. Agent calls a permitted tool if necessary.
+9. Agent generates a grounded answer.
+10. UI streams the answer.
+11. Langfuse records the execution.
+12. Conversation and checkpoint persist.
+13. Restart the application.
+14. Resume the conversation.
+15. Verify history and state.
+16. Trigger a human approval scenario.
+17. Approve or reject.
+18. Verify the resumed workflow and audit record.
+
+The E2E test must prove the entire workflow, not merely call the API and check HTTP 200.
+
+## E. Failure testing
+
+Simulate:
+
+- PostgreSQL unavailable.
+- RAGFlow unavailable.
+- Langfuse unavailable.
+- Model provider timeout.
+- Invalid model response.
+- MCP server unavailable.
+- Worker restart.
+- Duplicate requests.
+- Interrupted approval.
+- Expired authentication.
+
+Verify recovery, safe failure and absence of duplicate side effects.
+
+## F. Load testing
+
+Use k6 or another justified tool.
+
+Test increasing concurrency.
+
+Measure:
+
+- Requests per second.
+- Concurrent conversations.
+- p50/p95/p99 latency.
+- Token consumption.
+- Error rate.
+- Database connection usage.
+- Worker utilization.
+- Model-provider bottlenecks.
+
+Do not make arbitrary performance guarantees.
+
+Establish measured baselines and documented capacity limits.
+
+---
+
+# 13. VPS DEPLOYMENT READINESS
+
+The first deployment target is a VPS.
+
+Do not introduce Kubernetes.
+
+Design the system to be portable from local Docker Compose to a VPS.
+
+Prepare:
+
+- Production Docker Compose configuration.
+- Reverse proxy.
+- HTTPS.
+- DNS requirements.
+- Secret management.
+- Database backup.
+- Restore testing.
+- Persistent storage.
+- Container health checks.
+- Restart policies.
+- Monitoring.
+- Log rotation.
+- Deployment scripts.
+- Migration procedure.
+- Rollback strategy.
+- Security hardening checklist.
+
+Separate local and production configuration.
+
+Do not expose PostgreSQL, RAGFlow internal services, Langfuse internal services or management endpoints publicly without a documented security reason.
+
+Do not assume a single VPS has high availability.
+
+Document the limitations of a single-node deployment and the future migration path to multiple application instances.
+
+---
+
+# 14. IMPLEMENTATION PHASES
+
+Do not implement the entire platform in one uncontrolled coding pass.
+
+Use explicit phase gates.
+
+## Phase 0 — Discovery and research
+
+Deliver:
+
+- PRD review.
+- Research report.
+- Architecture proposal.
+- Technology assessment.
+- 15-Factor compliance matrix.
+- Threat model.
+- System context diagram.
+- Component architecture.
+- Data flow diagrams.
+- ADRs.
+- Risk register.
+- Implementation roadmap.
+
+No production implementation yet.
+
+## Phase 1 — Foundation
+
+Implement:
+
+- Repository structure.
+- Python environment.
+- FastAPI.
+- Configuration.
+- PostgreSQL.
+- Migrations.
+- Docker Compose.
+- Basic UI shell.
+- Health endpoints.
+- CI-ready test setup.
+
+Verify that the foundation starts cleanly.
+
+## Phase 2 — First working agent
+
+Implement:
+
+- AgentSpec.
+- LangGraph.
+- LangChain model adapter.
+- One bounded agent loop.
+- Initial tool registry.
+- Prompt management.
+- Langfuse integration.
+- Conversation persistence.
+
+Verify the first end-to-end interaction.
+
+## Phase 3 — Knowledge and memory
+
+Implement:
+
+- RAGFlow.
+- Knowledge adapter.
+- Retrieval.
+- Citations.
+- Conversation memory.
+- Semantic memory.
+- Context assembly.
+- Retrieval evaluation.
+
+## Phase 4 — Safety and human approval
+
+Implement:
+
+- Runtime Safety Layer.
+- Authorization.
+- MCP integration.
+- Approval and resume.
+- Audit logging.
+- Failure recovery.
+- Tool idempotency.
+
+## Phase 5 — Enterprise operations
+
+Implement:
+
+- OpenTelemetry.
+- Prometheus and Grafana.
+- Evaluation datasets.
+- Regression tests.
+- Load tests.
+- Backup and restore.
+- Deployment hardening.
+
+## Phase 6 — Final verification
+
+Run a complete clean-room local setup.
+
+Verify the full system from an empty database and clean Docker volumes.
+
+Produce a release-readiness report.
+
+Do not claim production readiness if critical security, reliability or test requirements remain unverified.
+
+---
+
+# 15. REPOSITORY STRUCTURE
+
+Propose and document a modular structure.
+
+Use a structure similar to:
+
+production-ai-agent/
+|
++-- inspirations/
+|   +-- production_ai_agent_prd.html
+|
++-- docs/
+|   +-- prd/
+|   +-- research/
+|   +-- architecture/
+|   +-- adr/
+|   +-- security/
+|   +-- operations/
+|   +-- testing/
+|
++-- apps/
+|   +-- agent-api/
+|   +-- agent-ui/
+|
++-- packages/
+|   +-- agent-core/
+|   +-- agent-spec/
+|   +-- agent-runtime/
+|   +-- model-providers/
+|   +-- tool-registry/
+|   +-- tool-adapters/
+|   +-- memory/
+|   +-- knowledge/
+|   +-- ragflow-adapter/
+|   +-- mcp-adapter/
+|   +-- safety/
+|   +-- prompts/
+|   +-- evaluation/
+|   +-- observability/
+|
++-- infrastructure/
+|   +-- docker/
+|   +-- compose/
+|   +-- proxy/
+|   +-- monitoring/
+|   +-- scripts/
+|
++-- tests/
+|   +-- unit/
+|   +-- integration/
+|   +-- e2e/
+|   +-- evaluation/
+|   +-- security/
+|   +-- load/
+|
++-- scripts/
+|
++-- .github/
+|   +-- workflows/
+|
++-- docker-compose.yml
++-- docker-compose.prod.yml
++-- .env.example
++-- Makefile
++-- README.md
+
+Adjust the structure if research supports a better modular organization.
+
+Do not create unnecessary packages or abstractions without actual responsibilities.
+
+---
+
+# 16. ENGINEERING QUALITY GATES
+
+Each phase must have a formal exit gate.
+
+Mandatory checks:
+
+- Formatting.
+- Linting.
+- Static typing.
+- Unit tests.
+- Integration tests.
+- Security checks.
+- Dependency vulnerability checks.
+- Container build.
+- Compose validation.
+- API contract validation.
+- Agent evaluations.
+- Documentation.
+
+Use appropriate Python tools such as:
+
+- Ruff.
+- Pyright or mypy.
+- Pytest.
+- Bandit or an equivalent security scanner.
+- pip-audit.
+- Docker Compose config validation.
+- k6.
+
+Choose versions compatible with the actual implementation.
+
+Do not weaken or disable checks simply to obtain green CI.
+
+Maintain a test report with:
+
+- Test name.
+- Expected behaviour.
+- Actual result.
+- Status.
+- Evidence.
+- Known limitations.
+
+---
+
+# 17. REQUIRED DEVELOPER EXPERIENCE
+
+I must be able to run the application locally without manually configuring ten unrelated services.
+
+Create a simple developer workflow.
+
+Example:
+
+# First-time setup
+make setup
+
+# Validate environment
+make doctor
+
+# Start core services
+make up
+
+# Start complete infrastructure
+make up-full
+
+# Run migrations
+make migrate
+
+# Run all tests
+make test
+
+# Run E2E tests
+make test-e2e
+
+# Run agent evaluations
+make eval
+
+# View logs
+make logs
+
+# Stop services
+make down
+
+# Remove containers and local volumes
+make clean
+
+# Backup database
+make backup
+
+# Restore database
+make restore
+
+These commands are proposed interfaces. Implement them with real scripts and verify each one.
+
+Provide Windows PowerShell instructions because the initial development environment is Windows.
+
+Also support Linux VPS deployment.
+
+The README must explain:
+
+1. Prerequisites.
+2. Required hardware.
+3. Model provider configuration.
+4. Environment setup.
+5. First-time startup.
+6. RAGFlow setup.
+7. Knowledge ingestion.
+8. Langfuse setup.
+9. UI access.
+10. End-to-end testing.
+11. Agent evaluation.
+12. Troubleshooting.
+13. Shutdown.
+14. Backup and restore.
+15. VPS deployment.
+
+---
+
+# 18. DOCUMENTATION AND VISUALIZATION
+
+Produce comprehensive engineering documentation.
+
+Required documents:
+
+1. Improved PRD.
+2. System architecture.
+3. Component architecture.
+4. Sequence diagrams.
+5. Agent execution graph.
+6. Memory architecture.
+7. Tool execution lifecycle.
+8. MCP architecture.
+9. RAGFlow integration.
+10. RSL and HITL workflows.
+11. Security threat model.
+12. Deployment architecture.
+13. Data model.
+14. API specifications.
+15. ADR register.
+16. Testing strategy.
+17. Operations runbook.
+18. VPS deployment guide.
+19. Local development guide.
+20. Known limitations and future roadmap.
+
+Use Mermaid for maintainable diagrams.
+
+Keep the original PRD as the input artifact.
+
+Produce a new improved PRD rather than silently overwriting the original.
+
+---
+
+# 19. FINAL ACCEPTANCE CRITERIA
+
+The project is not complete until the following are demonstrated.
+
+A. The full infrastructure starts through Docker Compose.
+
+B. A user can interact with the agent through the browser UI.
+
+C. The agent can retrieve knowledge from RAGFlow.
+
+D. The agent can use tools through a permission-controlled registry.
+
+E. The agent can persist and resume conversations.
+
+F. LangGraph execution is durably checkpointed.
+
+G. Langfuse captures model and agent execution traces.
+
+H. Runtime safety checks prevent unauthorized tool execution.
+
+I. Human approval survives an application restart.
+
+J. MCP tools can be discovered and safely executed through controlled integration.
+
+K. Evaluation datasets and automated regression tests exist.
+
+L. The system has operational metrics, logs and health checks.
+
+M. Failure scenarios are tested.
+
+N. The application can be deployed on a VPS using a documented procedure.
+
+O. The project has reproducible local development instructions.
+
+P. Security and reliability limitations are documented.
+
+Q. There are no critical unresolved defects hidden behind a claim of production readiness.
+
+Provide actual command outputs or test reports where possible.
+
+Never fabricate test results.
+
+---
+
+# 20. IMPORTANT ENGINEERING PRINCIPLES
+
+Follow these throughout the project.
+
+1. Research before deciding.
+2. Prefer proven patterns over fashionable frameworks.
+3. Keep the first release a single logical agent.
+4. Separate agent intelligence from business-system authority.
+5. Separate memory, workflow state and knowledge.
+6. Keep the runtime modular.
+7. Make tools deterministic wherever possible.
+8. Make external actions idempotent.
+9. Apply least privilege.
+10. Treat all external content as untrusted.
+11. Keep human approval for sensitive operations.
+12. Make every important action observable.
+13. Make quality measurable.
+14. Make failures recoverable.
+15. Keep local and VPS deployment reproducible.
+16. Avoid premature Kubernetes and microservices.
+17. Avoid unnecessary abstraction.
+18. Avoid unnecessary dependencies.
+19. Never claim a system is production-ready without evidence.
+20. Prefer an understandable, maintainable system over a complicated autonomous system.
+
+---
+
+# 21. EXECUTION INSTRUCTIONS
+
+Begin with Phase 0.
+
+Use your multi-agent capabilities to research the architecture in parallel.
+
+Do not immediately start generating application code.
+
+First produce:
+
+- `docs/research/RESEARCH_REPORT.md`
+- `docs/prd/IMPROVED_PRD.md`
+- `docs/architecture/SYSTEM_ARCHITECTURE.md`
+- `docs/architecture/COMPONENT_ARCHITECTURE.md`
+- `docs/architecture/15_FACTOR_COMPLIANCE.md`
+- `docs/security/THREAT_MODEL.md`
+- `docs/adr/`
+- `docs/IMPLEMENTATION_ROADMAP.md`
+
+Then conduct an architecture review.
+
+Identify unresolved questions and high-risk decisions.
+
+Use reasonable defaults for reversible decisions and document them.
+
+Do not block on minor decisions.
+
+Once the architecture is sufficiently defined, proceed with implementation phase by phase.
+
+At every phase:
+
+1. Delegate tasks.
+2. Implement.
+3. Review.
+4. Test.
+5. Fix.
+6. Verify.
+7. Document.
+8. Record the gate result.
+
+Maintain:
+
+`docs/PROJECT_STATUS.md`
+
+It must contain:
+
+- Current phase.
+- Completed deliverables.
+- In-progress work.
+- Blockers.
+- Open risks.
+- Test status.
+- Architecture decisions.
+- Next tasks.
+
+At the end of every implementation session, update the project status so work can continue without losing context.
+
+# ADDITIONAL MANDATORY REQUIREMENT: AI COST GOVERNANCE, TOKEN METERING AND MODEL ROUTING
+
+Implement a complete production-grade AI Cost Governance subsystem.
+
+This is a mandatory architecture capability, not an optional enhancement.
+
+## A. Objectives
+
+The system must measure, attribute, forecast, control and optimize LLM expenditure.
+
+Every model invocation must have measurable token usage and cost attribution.
+
+The system must support:
+
+- Multiple model providers.
+- Multiple model profiles.
+- Primary and fallback models.
+- Task-based model routing.
+- Token budgets.
+- Monetary budgets.
+- Per-execution spending limits.
+- Per-conversation limits.
+- Per-user limits.
+- Per-tenant limits.
+- Global platform limits.
+- Cost attribution.
+- Budget alerts.
+- Budget enforcement.
+
+## B. Introduce LiteLLM as a model gateway
+
+Research and evaluate the current LiteLLM Proxy and Router before implementation.
+
+Prefer a centralized model gateway if it materially simplifies multi-provider routing, spending limits, retries and fallbacks.
+
+Architecture:
+
+LangGraph
+    |
+    v
+Model Selection and Cost Policy
+    |
+    v
+Budget Manager
+    |
+    v
+LiteLLM Gateway
+    |
+    +-- Primary model
+    +-- Economy model
+    +-- Secondary provider
+    +-- Self-hosted model, if configured
+
+Langfuse receives agent traces and LLM usage observations.
+
+PostgreSQL stores the application's authoritative budget ledger, reservations and cost records.
+
+Do not allow application components to bypass the configured model gateway in production.
+
+If direct provider access is retained for any justified operation, it must use the same metering and budget enforcement interfaces.
+
+## C. Token metering
+
+Record every model invocation.
+
+Capture where available:
+
+- Input tokens.
+- Output tokens.
+- Cached input tokens.
+- Cache write tokens.
+- Reasoning tokens.
+- Image tokens.
+- Audio tokens.
+- Embedding tokens.
+- Provider-reported cost.
+- Model and provider.
+- Retry attempts.
+- Fallback model.
+- Request latency.
+- Prompt version.
+- Agent version.
+- Tenant ID.
+- User ID.
+- Conversation ID.
+- Agent execution ID.
+- Graph node.
+- Task category.
+
+Use provider-reported usage as the preferred source.
+
+Implement cost calculation using versioned model-pricing definitions.
+
+Support custom pricing for self-hosted and privately priced models.
+
+Never silently assume missing token usage equals zero.
+
+Detect and report unpriced model invocations.
+
+Do not double-count cached token categories.
+
+Record failed model attempts when they incurred charges.
+
+## D. Budget Manager
+
+Implement an independent application-level budget manager.
+
+Budgets must be configurable at:
+
+1. Individual model call.
+2. Agent execution.
+3. Conversation.
+4. User.
+5. Tenant.
+6. Global platform.
+
+Support:
+
+- Soft limits.
+- Hard limits.
+- Daily limits.
+- Monthly limits.
+- Per-model limits.
+- Maximum input tokens.
+- Maximum output tokens.
+- Maximum model calls per execution.
+- Maximum tool calls.
+- Maximum execution duration.
+- Maximum execution expenditure.
+
+Implement atomic cost reservation before each billable model invocation.
+
+After completion, reconcile reserved amounts with actual usage.
+
+Protect against concurrent budget overspending across application instances.
+
+Define safe behaviour when budget enforcement storage is unavailable. Budgeted operations should fail closed rather than bypass the budget.
+
+Keep all expenditure calculations attributable and auditable.
+
+## E. Intelligent model routing
+
+Implement task-based model selection.
+
+Use configurable profiles:
+
+- economy
+- balanced
+- reasoning
+- fallback
+
+Select the least expensive model that satisfies the task's required capabilities and evaluation quality.
+
+Potential economy tasks:
+
+- Intent detection.
+- Query normalization.
+- Summarization.
+- Classification.
+- Simple structured extraction.
+
+Potential reasoning tasks:
+
+- Complex planning.
+- Multi-step analysis.
+- Difficult problem resolution.
+- Complex tool orchestration.
+
+Do not route security authorization, tenant access decisions or approval decisions to a model as the final authority.
+
+## F. Fallback policies
+
+Implement:
+
+- Same-model deployment failover.
+- Secondary-provider fallback.
+- Capability-compatible cheaper fallback.
+- Budget-aware model downgrading.
+- Context-window fallback.
+- Provider cooldown.
+- Controlled retry policies.
+
+Classify errors before retrying.
+
+Do not retry indefinitely.
+
+Do not retry non-retryable errors.
+
+For tool execution, ensure a model fallback cannot cause duplicate irreversible actions.
+
+For streaming responses, do not silently switch models after user-visible output has already been emitted.
+
+Every fallback must record:
+
+- Original model.
+- Selected fallback.
+- Failure reason.
+- Retry count.
+- Actual cost.
+- Quality/evaluation impact where measurable.
+
+Sensitive operations must preserve all required capability, safety and approval gates during fallback.
+
+## G. Langfuse integration
+
+Integrate usage and cost data with Langfuse.
+
+The dashboard must show:
+
+- Cost by tenant.
+- Cost by user.
+- Cost by conversation.
+- Cost by agent execution.
+- Cost by model.
+- Cost by task category.
+- Input/output/cache usage.
+- Cost over time.
+- Fallback frequency.
+- Latency.
+- Evaluation quality.
+
+Create alerts for budget thresholds and abnormal cost increases.
+
+Verify the current Langfuse SDK and the actual integration fields. Do not assume automatic token or cost capture without confirming the resulting observations.
+
+Reconcile gateway spend, Langfuse cost and provider billing.
+
+## H. Cost optimization
+
+Introduce measurable optimization policies.
+
+Evaluate:
+
+- Prompt compression.
+- Conversation summarization.
+- Context-window management.
+- Prompt caching.
+- Retrieval result limits.
+- Output token limits.
+- Model selection.
+- Unnecessary LLM call elimination.
+- Avoidable reasoning loops.
+- Duplicate requests.
+- Safe reuse of deterministic results.
+
+Never reduce retrieval relevance or response quality without measuring the impact.
+
+## I. Cost testing
+
+Create automated tests for:
+
+1. Token accounting correctness.
+2. Pricing calculation correctness.
+3. Cached-token accounting.
+4. Missing usage detection.
+5. Failed call cost recording.
+6. Budget reservation.
+7. Concurrent reservation conflicts.
+8. Hard budget enforcement.
+9. Soft budget alerts.
+10. Model routing.
+11. Provider fallback.
+12. Budget-triggered fallback.
+13. No fallback on non-retryable errors.
+14. No duplicate tool execution.
+15. Recovery after application restart.
+16. Cost attribution by tenant.
+17. Gateway and Langfuse reconciliation.
+
+Use deterministic mock model responses for automated testing.
+
+Provide a simulated cost report with test data, clearly separated from real provider expenditure.
+
+## J. Cost governance acceptance criteria
+
+The feature is complete only when:
+
+- Every real provider invocation has recorded usage or an explicit missing-usage error.
+- Every invocation is attributed to an execution and tenant.
+- Budget reservations are concurrency safe.
+- Hard budgets stop further billable model calls.
+- Fallback is demonstrated with a deliberately failed primary model.
+- Cheaper task routing is demonstrated.
+- Model costs can be compared.
+- Langfuse displays the actual recorded usage.
+- Gateway and application budget records can be reconciled.
+- Cost reports are accessible through the admin UI.
+- Model prices can be changed without modifying the LangGraph business logic.
+
+Document all limitations and provider-specific differences.
+
+## K. Implementation deliverables
+
+Create:
+
+- `docs/architecture/AI_COST_GOVERNANCE.md`
+- `docs/architecture/MODEL_ROUTING.md`
+- `docs/architecture/BUDGET_ENFORCEMENT.md`
+- `docs/operations/MODEL_PRICING.md`
+- `docs/testing/COST_TESTING.md`
+
+Implement the Cost Governance subsystem as independently testable modules.
+
+Update the system architecture, AgentSpec, API contracts, Docker Compose configuration, test strategy and acceptance criteria accordingly.
+
+## FINAL MISSION
+
+Deliver a real, locally runnable, enterprise-oriented AI Agent platform.
+
+The objective is not to demonstrate that LangGraph works.
+
+The objective is to engineer an AI Agent that can reliably understand requests, retrieve knowledge, execute authorized tools, remember relevant context, protect users and tenants, request human approval, recover from failures, learn from evaluation feedback and scale through modular infrastructure.
+
+Build it as an engineering product, not a demo.
+
+Start with Phase 0 research and architecture.

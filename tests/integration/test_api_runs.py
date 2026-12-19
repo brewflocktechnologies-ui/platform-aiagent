@@ -1,0 +1,195 @@
+"""A message through the API: queued, executed by the instance's own workers, streamed from stored events."""
+
+import json
+import time
+from collections.abc import Callable, Iterator
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_platform.runtime.graph import BUDGET
+from tests.conftest import make_client
+from tests.integration.conftest import ALICE, A, B, admin
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def call(
+    settings: Any, seeded: None, key: rsa.RSAPrivateKey, token: Callable[..., str]
+) -> Iterator[Callable[..., Any]]:
+    admin(f"DELETE FROM agent.pending_work WHERE tenant_id = '{A}'")
+    live = settings.model_copy(update={"db_pool_max": 6, "run_workers": True, "stream_seconds": 3})
+    with make_client(live, key) as client:
+
+        def request(method: str, path: str, subject: str, tenant: UUID, **kwargs: Any) -> Any:
+            claims = kwargs.pop("claims", {})
+            headers = {"Authorization": f"Bearer {token(sub=subject, **claims)}", "X-Tenant-ID": str(tenant)}
+            headers |= kwargs.pop("headers", {})
+            return client.request(method, f"/api/v1{path}", headers=headers, **kwargs)
+
+        yield request
+
+
+def stream(
+    call: Callable[..., Any], conversation: str, after: int = 0
+) -> list[tuple[int, str, dict[str, Any]]]:
+    """The whole stream until the server ends it (stream_seconds)."""
+    body = call(
+        "GET", f"/conversations/{conversation}/events", "alice", A, headers={"Last-Event-ID": str(after)}
+    ).text
+    out = []
+    for block in body.split("\n\n"):
+        fields = dict(
+            line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(":")
+        )
+        if "id" in fields:
+            out.append((int(fields["id"]), fields["event"], json.loads(fields["data"])))
+    return out
+
+
+def test_a_message_is_answered_and_streamed(call: Callable[..., Any]) -> None:
+    conversation = call("POST", "/conversations", "alice", A, json={"title": "api"}).json()["id"]
+    sent = call(
+        "POST", f"/conversations/{conversation}/messages", "alice", A, json={"text": "what time is it?"}
+    )
+    assert sent.status_code == 202
+
+    seen = stream(call, conversation)
+    kinds = [kind for _, kind, _ in seen]
+    assert kinds[0] == "run.started" and kinds[-1] == "run.completed"
+    assert "tool.completed" in kinds
+    assert [i for i, _, _ in seen] == sorted(i for i, _, _ in seen)
+    final = next(data for _, kind, data in seen if kind == "message.completed")
+    assert final["text"].startswith("The tool says: <tool_result>")
+
+    listed = call("GET", f"/conversations/{conversation}/messages", "alice", A).json()
+    assert [(m["role"], m["content"]) for m in listed] == [
+        ("USER", "what time is it?"),
+        ("ASSISTANT", final["text"]),
+    ]
+
+    # A reconnect replays only what came after the id it names
+    middle = seen[len(seen) // 2][0]
+    assert stream(call, conversation, middle) == [e for e in seen if e[0] > middle]
+
+
+def test_only_the_owner_reaches_a_conversation(call: Callable[..., Any]) -> None:
+    conversation = call("POST", "/conversations", "alice", A, json={"title": "api"}).json()["id"]
+    for subject, tenant, expected in (("alan", A, 404), ("bob", B, 404), ("alice", B, 403)):
+        assert call("GET", f"/conversations/{conversation}/messages", subject, tenant).status_code == expected
+        assert call("GET", f"/conversations/{conversation}/events", subject, tenant).status_code == expected
+        sent = call("POST", f"/conversations/{conversation}/messages", subject, tenant, json={"text": "x"})
+        assert sent.status_code == expected
+    assert call("GET", f"/conversations/{conversation}/messages", "alice", A).json() == []
+
+
+def test_one_run_at_a_time_and_cancel(call: Callable[..., Any]) -> None:
+    conversation = call("POST", "/conversations", "alice", A, json={"title": "api"}).json()["id"]
+    # Seeded as waiting for approval: the one state a conversation stays in without an executor
+    run_id = admin(
+        f"INSERT INTO agent.run (tenant_id, conversation_id, user_id, status) SELECT tenant_id, id, user_id, "
+        f"'WAITING_APPROVAL' FROM agent.conversation WHERE id = '{conversation}' RETURNING id"
+    ).splitlines()[0]
+
+    busy = call("POST", f"/conversations/{conversation}/messages", "alice", A, json={"text": "again"})
+    assert (busy.status_code, busy.json()["code"]) == (409, "CONVERSATION_BUSY")
+    assert call("POST", f"/runs/{run_id}/cancel", "alan", A).status_code == 404
+    assert call("POST", f"/runs/{run_id}/cancel", "alice", A).json() == {"status": "CANCELLED"}
+
+    # and now the conversation takes a message again
+    assert (
+        call(
+            "POST", f"/conversations/{conversation}/messages", "alice", A, json={"text": "hello"}
+        ).status_code
+        == 202
+    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        listed = call("GET", f"/conversations/{conversation}/messages", "alice", A).json()
+        if len(listed) == 2:
+            break
+        time.sleep(0.1)
+    assert listed[-1]["content"] == "Mock answer to: hello"
+
+
+# --- budgets ---------------------------------------------------------------------------------------------
+
+PLATFORM_ADMIN = {"realm_access": {"roles": ["platform-admin"]}}
+
+
+@pytest.fixture
+def no_budgets(seeded: None) -> None:
+    admin(
+        f"DELETE FROM agent.budget WHERE tenant_id = '{A}'; "
+        f"DELETE FROM agent.budget_balance WHERE tenant_id = '{A}'"
+    )
+
+
+def answer_to(call: Callable[..., Any], text: str) -> tuple[str, list[tuple[str, dict[str, Any]]]]:
+    conversation = call("POST", "/conversations", "alice", A, json={"title": "api"}).json()["id"]
+    assert (
+        call("POST", f"/conversations/{conversation}/messages", "alice", A, json={"text": text}).status_code
+        == 202
+    )
+    seen = stream(call, conversation)
+    final = next(data for _, kind, data in seen if kind == "message.completed")
+    return final["text"], [(kind, data) for _, kind, data in seen]
+
+
+def test_a_tenant_administrator_limits_its_people(call: Callable[..., Any], no_budgets: None) -> None:
+    assert call("GET", "/admin/budgets", "alice", A).status_code == 403  # a member is not an administrator
+    assert call("PUT", "/admin/budgets/user", "alice", A, json={"hard_limit": "100"}).status_code == 403
+
+    before = call("GET", "/admin/budgets", "olga", A).json()
+    assert before["user"] == {"soft_limit": None, "hard_limit": "5", "own": False}
+    assert before["tenant"]["own"] is False
+
+    # Nobody of the tenant may spend anything
+    assert call("PUT", "/admin/budgets/user", "olga", A, json={"hard_limit": "0"}).status_code == 204
+    assert call("GET", "/admin/budgets", "olga", A).json()["user"] == {
+        "soft_limit": None,
+        "hard_limit": "0.00000000",
+        "own": True,
+    }
+    text, seen = answer_to(call, "hello")
+    assert text == BUDGET
+    assert ("budget.warning", {"scope": "USER", "hard": True}) in seen
+
+    # except Alice: the row for one person wins over the row for everyone
+    one = {"hard_limit": "1", "user_id": str(ALICE)}
+    assert call("PUT", "/admin/budgets/user", "olga", A, json=one).status_code == 204
+    assert answer_to(call, "hello")[0] == "Mock answer to: hello"
+    assert Decimal(call("GET", "/admin/budgets", "olga", A).json()["spent_today"]) > 0
+
+    bad = call("PUT", "/admin/budgets/user", "olga", A, json={"hard_limit": "1", "soft_limit": "2"})
+    assert (bad.status_code, bad.json()["code"]) == (400, "INVALID_REQUEST")
+
+
+def test_only_the_platform_administrator_sets_a_tenants_limit(
+    call: Callable[..., Any], no_budgets: None
+) -> None:
+    path, limit = f"/admin/tenants/{A}/budget", {"hard_limit": "10", "soft_limit": "0"}
+    assert (
+        call("PUT", path, "olga", A, json=limit).status_code == 403
+    )  # the tenant's owner cannot raise its own
+    assert call("PUT", path, "root", A, json=limit, claims=PLATFORM_ADMIN).status_code == 204
+    missing = "/admin/tenants/00000000-0000-4000-8000-00000000dead/budget"
+    assert call("PUT", missing, "root", A, json=limit, claims=PLATFORM_ADMIN).status_code == 404
+    assert call("GET", "/admin/budgets", "olga", A).json()["tenant"] == {
+        "soft_limit": "0.00000000",
+        "hard_limit": "10.00000000",
+        "own": True,
+    }
+
+    # Over the soft limit: answered, and told
+    text, seen = answer_to(call, "hello")
+    assert text == "Mock answer to: hello"
+    assert ("budget.warning", {"scope": "TENANT", "hard": False}) in seen
+
+    # At the hard limit: refused, whatever the person's own allowance
+    assert call("PUT", path, "root", A, json={"hard_limit": "0"}, claims=PLATFORM_ADMIN).status_code == 204
+    assert answer_to(call, "hello")[0] == BUDGET

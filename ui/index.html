@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent console</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><h1>Agent console</h1><p id="service" role="status">Checking the service…</p></header>
+  <main>
+    <form id="sign-in" hidden>
+      <h2>Sign in</h2>
+      <label>E-mail <input name="username" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Sign in</button>
+    </form>
+    <section id="signed-in" hidden>
+      <p>Signed in as <strong id="who"></strong>.</p>
+      <button id="sign-out" type="button">Sign out</button>
+    </section>
+    <p id="message" role="alert"></p>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

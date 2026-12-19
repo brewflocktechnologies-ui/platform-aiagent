@@ -1,0 +1,525 @@
+"""The run lifecycle of ADR-0006 against the real schema: one executor per run, recovery after a killed
+executor, and pause, decide, expire and cancel racing each other. The agent itself is a stub body here; a
+killed process is a claim that nobody renews, which is all the database ever sees of one."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg import OperationalError
+
+from agent_platform.persistence import conversations, runs
+from agent_platform.persistence.db import Pool, Principal, tenant_transaction
+from agent_platform.persistence.runs import Claim, ConversationBusy, LeaseLost, TooManyRuns
+from agent_platform.runtime.lifecycle import Body, Outcome, Runs, Segment
+from tests.integration.conftest import ALICE, A, run, wipe
+
+pytestmark = pytest.mark.integration
+
+WHO = Principal(A, ALICE, frozenset({"agent.use"}))
+DONE = Outcome("completed", text="answer")
+
+
+@pytest.fixture(autouse=True)
+def clean(seeded: None) -> None:
+    wipe()
+
+
+@pytest.fixture
+def db(settings: Any) -> Callable[[Callable[[Pool], Awaitable[Any]]], Any]:
+    return lambda work: run(settings.model_copy(update={"db_pool_max": 6}), work)
+
+
+async def new_run(pool: Pool, cap: int = 100) -> UUID:
+    async with tenant_transaction(pool, A) as conn:
+        conversation = await conversations.create(conn, WHO, "lifecycle")
+        run_id = await runs.start(conn, WHO, conversation.id, "hello", cap)
+    assert run_id is not None
+    return run_id
+
+
+async def fetch(pool: Pool, query: str, *params: Any) -> list[dict[str, Any]]:
+    async with tenant_transaction(pool, A) as conn:
+        return await (await conn.execute(query, params)).fetchall()
+
+
+async def status(pool: Pool, run_id: UUID) -> str:
+    return str((await fetch(pool, "SELECT status FROM agent.run WHERE id = %s", run_id))[0]["status"])
+
+
+async def events(pool: Pool, run_id: UUID) -> list[str]:
+    rows = await fetch(pool, "SELECT type FROM agent.run_event WHERE run_id = %s ORDER BY id", run_id)
+    return [r["type"] for r in rows]
+
+
+async def work_rows(pool: Pool, run_id: UUID) -> int:
+    return len(await fetch(pool, "SELECT 1 FROM agent.pending_work WHERE ref_id = %s", run_id))
+
+
+async def approvals(pool: Pool, run_id: UUID) -> dict[str, tuple[UUID, str]]:
+    rows = await fetch(pool, "SELECT tool_call_id, id, status FROM agent.approval WHERE run_id = %s", run_id)
+    return {r["tool_call_id"]: (r["id"], r["status"]) for r in rows}
+
+
+async def decide(pool: Pool, approval_id: UUID, decision: runs.Decision = "APPROVED") -> bool:
+    async with tenant_transaction(pool, A) as conn:
+        return await runs.decide(conn, A, approval_id, decision, ALICE)
+
+
+async def cancel(pool: Pool, run_id: UUID) -> str | None:
+    async with tenant_transaction(pool, A) as conn:
+        return await runs.cancel(conn, A, run_id, ALICE)
+
+
+async def dead_claim(pool: Pool, run_id: UUID) -> Claim:
+    """An executor that claimed the run and then died: it holds the lease and will never renew it."""
+    async with tenant_transaction(pool, A) as conn:
+        mine = await runs.claim(conn, A, run_id, "dead", 30)
+    assert mine is not None
+    return mine
+
+
+async def lease_runs_out(pool: Pool, run_id: UUID) -> None:
+    async with tenant_transaction(pool, A) as conn:
+        await conn.execute(
+            "UPDATE agent.run SET lease_expires_at = now() - interval '1 second' WHERE id = %s", (run_id,)
+        )
+        await conn.execute("UPDATE agent.pending_work SET due_at = now() WHERE ref_id = %s", (run_id,))
+
+
+def asking(calls: list[str], go_on: asyncio.Event | None = None, ttl: float = 60) -> Body:
+    """A body that asks for approval of each call and pauses the first time, then answers."""
+    seen: set[UUID] = set()
+
+    async def body(segment: Segment) -> Outcome:
+        if segment.claim.run_id in seen:
+            return DONE
+        seen.add(segment.claim.run_id)
+        async with segment.write() as conn:
+            for call in calls:
+                await runs.request_approval(
+                    conn, segment.claim, call, "ticket.create", {}, "h", "STAFF_APPROVAL", ttl
+                )
+        if go_on is not None:
+            await go_on.wait()
+        return Outcome("paused")
+
+    return body
+
+
+def gated(gate: asyncio.Event, outcome: Outcome = DONE) -> Body:
+    async def body(segment: Segment) -> Outcome:
+        await gate.wait()
+        await segment.emit("node.entered", {"node": "respond"})
+        return Outcome("cancelled") if segment.cancel_requested else outcome
+
+    return body
+
+
+async def settle(executor: Runs, sweeps: int = 3) -> None:
+    for _ in range(sweeps):
+        await executor.sweep_once()
+        await executor.idle()
+
+
+def test_two_executors_one_run(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        gate = asyncio.Event()
+        one, two = (Runs(pool, name, gated(gate)) for name in ("one", "two"))
+        run_id = await new_run(pool)
+
+        took = await asyncio.gather(one.kick(A, run_id), two.kick(A, run_id))
+        assert sorted(took) == [False, True]
+        assert await two.sweep_once() >= 0 and await one.sweep_once() >= 0  # leased: nobody takes it again
+        assert len(one._tasks) + len(two._tasks) == 1
+
+        gate.set()
+        await asyncio.gather(one.idle(), two.idle())
+        assert await status(pool, run_id) == "COMPLETED"
+        assert await events(pool, run_id) == [
+            "run.started",
+            "node.entered",
+            "message.completed",
+            "run.completed",
+        ]
+        assert len(await fetch(pool, "SELECT 1 FROM agent.message WHERE run_id = %s", run_id)) == 2
+        assert await work_rows(pool, run_id) == 0
+
+    db(work)
+
+
+def test_a_killed_executor_is_replaced_and_what_it_still_writes_is_refused(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        gate = asyncio.Event()
+        live = Runs(pool, "live", gated(gate))
+        run_id = await new_run(pool)
+        dead = await dead_claim(pool, run_id)
+
+        # While the dead executor's lease lasts, nobody can take the run
+        assert not await live.kick(A, run_id)
+        await lease_runs_out(pool, run_id)
+        await live.sweep_once()
+        assert len(live._tasks) == 1
+
+        # The dead executor comes back to life (a long pause, a partition) while the new one is executing
+        stale = Segment(pool, dead)
+        with pytest.raises(LeaseLost):
+            await stale.emit("message.delta", {"text": "from the stale executor"})
+        with pytest.raises(LeaseLost):
+            async with tenant_transaction(pool, A) as conn:
+                await runs.heartbeat(conn, dead, 30)
+        with pytest.raises(LeaseLost):
+            await live._conclude(stale, Outcome("completed", text="stale answer"), 0)
+
+        gate.set()
+        await live.idle()
+        assert await status(pool, run_id) == "COMPLETED"
+        assert await events(pool, run_id) == [
+            "run.started",
+            "node.entered",
+            "message.completed",
+            "run.completed",
+        ]
+        answers = await fetch(
+            pool, "SELECT content FROM agent.message WHERE run_id = %s AND role = 'ASSISTANT'", run_id
+        )
+        assert [a["content"] for a in answers] == ["answer"]
+        # and after the run has ended the stale executor is still refused
+        with pytest.raises(LeaseLost):
+            await stale.emit("message.delta", {})
+
+    db(work)
+
+
+def test_an_executor_that_loses_its_lease_stops(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        slow = Runs(pool, "slow", gated(asyncio.Event()), heartbeat=0.05)
+        run_id = await new_run(pool)
+        assert await slow.kick(A, run_id)
+
+        await lease_runs_out(pool, run_id)
+        thief = await dead_claim(pool, run_id)
+        await asyncio.wait_for(slow.idle(), 5)  # its next heartbeat finds the epoch changed
+
+        owner = await fetch(pool, "SELECT status, owner_instance, epoch FROM agent.run WHERE id = %s", run_id)
+        assert owner == [{"status": "RUNNING", "owner_instance": "dead", "epoch": thief.epoch}]
+        assert await events(pool, run_id) == ["run.started"]
+
+    db(work)
+
+
+def test_a_run_that_keeps_killing_its_executor_is_failed(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        executor = Runs(pool, "live", gated(asyncio.Event()), max_recoveries=2)
+        run_id = await new_run(pool)
+        for _ in range(2):
+            await dead_claim(pool, run_id)
+            await lease_runs_out(pool, run_id)
+        await settle(executor, 1)
+        failed = await fetch(
+            pool, "SELECT status, reason, owner_instance FROM agent.run WHERE id = %s", run_id
+        )
+        assert failed == [
+            {"status": "FAILED", "reason": "abandoned after repeated attempts", "owner_instance": None}
+        ]
+        assert await events(pool, run_id) == ["run.failed"]
+        assert await work_rows(pool, run_id) == 0
+
+    db(work)
+
+
+def test_a_failing_body_fails_the_run_without_detail(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        async def body(_segment: Segment) -> Outcome:
+            raise RuntimeError("secret detail")
+
+        executor = Runs(pool, "live", body)
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        await executor.idle()
+        row = await fetch(pool, "SELECT status, reason FROM agent.run WHERE id = %s", run_id)
+        assert row == [{"status": "FAILED", "reason": "internal error"}]
+        assert await events(pool, run_id) == ["run.started", "run.failed"]
+
+    db(work)
+
+
+def test_shutdown_gives_the_lease_back(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        gate = asyncio.Event()
+        going, next_one = Runs(pool, "going", gated(gate)), Runs(pool, "next", gated(gate))
+        run_id = await new_run(pool)
+        await going.kick(A, run_id)
+        await asyncio.sleep(0.1)
+        await going.shutdown()
+
+        row = await fetch(pool, "SELECT status, owner_instance FROM agent.run WHERE id = %s", run_id)
+        assert row == [{"status": "RUNNING", "owner_instance": None}]
+        gate.set()
+        await settle(next_one, 1)
+        assert await status(pool, run_id) == "COMPLETED"
+
+    db(work)
+
+
+def test_a_conversation_has_one_run_at_a_time_and_a_tenant_has_a_cap(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        run_id = await new_run(pool)
+        conversation = (
+            await fetch(pool, "SELECT conversation_id AS c FROM agent.run WHERE id = %s", run_id)
+        )[0]["c"]
+        with pytest.raises(ConversationBusy):
+            async with tenant_transaction(pool, A) as conn:
+                await runs.start(conn, WHO, conversation, "again", 100)
+        with pytest.raises(TooManyRuns):
+            await new_run(pool, cap=1)
+        # someone else's conversation is not found
+        other = Principal(A, UUID(int=7), WHO.permissions)
+        async with tenant_transaction(pool, A) as conn:
+            assert await runs.start(conn, other, conversation, "x", 100) is None
+
+    db(work)
+
+
+def test_decided_after_the_pause(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        executor = Runs(pool, "live", asking(["call-1", "call-2"]))
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        await executor.idle()
+
+        # Waiting: no lease, no recovery row, and nothing can claim it
+        assert await status(pool, run_id) == "WAITING_APPROVAL"
+        assert (
+            len(
+                await fetch(
+                    pool, "SELECT 1 FROM agent.pending_work WHERE ref_id = %s AND kind = 'RECOVER'", run_id
+                )
+            )
+            == 0
+        )
+        assert not await executor.kick(A, run_id)
+
+        ids = await approvals(pool, run_id)
+        assert await decide(pool, ids["call-1"][0])
+        # one of two decided: the run does not resume (two approvals in one batch)
+        assert await status(pool, run_id) == "WAITING_APPROVAL"
+        assert not await decide(pool, ids["call-1"][0], "REJECTED")  # a second decision changes nothing
+        assert await decide(pool, ids["call-2"][0], "REJECTED")
+        assert await status(pool, run_id) == "RESUMING"
+        assert {k: v[1] for k, v in (await approvals(pool, run_id)).items()} == {
+            "call-1": "APPROVED",
+            "call-2": "REJECTED",
+        }
+
+        await settle(executor, 1)
+        assert await status(pool, run_id) == "COMPLETED"
+        assert (await events(pool, run_id)).count("run.started") == 2
+
+    db(work)
+
+
+def test_decided_before_the_pause(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        go_on = asyncio.Event()
+        executor = Runs(pool, "live", asking(["call-1"], go_on))
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        while not await approvals(pool, run_id):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+
+        # The reviewer is faster than the executor: the run is still RUNNING when the decision lands
+        assert await decide(pool, (await approvals(pool, run_id))["call-1"][0])
+        assert await status(pool, run_id) == "RUNNING"
+
+        go_on.set()
+        await executor.idle()
+        assert await status(pool, run_id) == "RESUMING"  # not WAITING_APPROVAL, where nothing would wake it
+        await settle(executor, 1)
+        assert await status(pool, run_id) == "COMPLETED"
+
+    db(work)
+
+
+def test_decision_racing_the_pause_never_strands_the_run(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        for _ in range(20):
+            go_on = asyncio.Event()
+            executor = Runs(pool, "live", asking(["call-1"], go_on))
+            run_id = await new_run(pool)
+            await executor.kick(A, run_id)
+            while not await approvals(pool, run_id):  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
+            approval_id = (await approvals(pool, run_id))["call-1"][0]
+
+            async def pause() -> None:
+                go_on.set()  # noqa: B023
+                await executor.idle()  # noqa: B023
+
+            won, _ = await asyncio.gather(decide(pool, approval_id), pause())
+            assert won
+            assert await status(pool, run_id) == "RESUMING"
+            await settle(executor, 1)
+            assert await status(pool, run_id) == "COMPLETED"
+
+    db(work)
+
+
+def test_cancelling_a_waiting_run_ends_it_and_later_decisions_change_nothing(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        executor = Runs(pool, "live", asking(["call-1"]))
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        await executor.idle()
+        approval_id = (await approvals(pool, run_id))["call-1"][0]
+
+        # cancel and decide race: both lock the run, so exactly one of them takes effect
+        # Whichever is first, nobody is executing the run, so the cancel ends it there and then
+        cancelled, _decided = await asyncio.gather(cancel(pool, run_id), decide(pool, approval_id))
+        assert (cancelled, await status(pool, run_id)) == ("CANCELLED", "CANCELLED")
+        assert (await events(pool, run_id))[-1] == "run.cancelled"
+        assert not await decide(pool, approval_id)
+        assert not await executor.kick(A, run_id)
+        assert await cancel(pool, run_id) == "CANCELLED"  # again: nothing changes
+        assert (await events(pool, run_id)).count("run.cancelled") == 1
+        # another person cannot cancel it or learn that it exists
+        async with tenant_transaction(pool, A) as conn:
+            assert await runs.cancel(conn, A, run_id, UUID(int=7)) is None
+
+    db(work)
+
+
+def test_cancelling_an_executing_run_stops_it_at_the_next_step(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        gate = asyncio.Event()
+        executor = Runs(pool, "live", gated(gate))
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        assert await cancel(pool, run_id) == "RUNNING"
+        gate.set()
+        await executor.idle()
+        assert await status(pool, run_id) == "CANCELLED"
+        # the request is seen before the first step or after it, depending on who was faster
+        assert await events(pool, run_id) in (
+            ["run.started", "run.cancelled"],
+            ["run.started", "node.entered", "run.cancelled"],
+        )
+        assert await work_rows(pool, run_id) == 0
+
+    db(work)
+
+
+def test_an_expired_approval_cannot_be_approved_and_expiry_resumes_the_run(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        executor = Runs(pool, "live", asking(["call-1"], ttl=0))
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        await executor.idle()
+        approval_id = (await approvals(pool, run_id))["call-1"][0]
+
+        assert not await decide(pool, approval_id)  # too late
+        assert await status(pool, run_id) == "WAITING_APPROVAL"
+        await settle(executor, 2)  # the expiry row, then the recovery row it created
+        assert (await approvals(pool, run_id))["call-1"][1] == "EXPIRED"
+        assert await status(pool, run_id) == "COMPLETED"
+        assert len(await fetch(pool, "SELECT 1 FROM agent.pending_work WHERE ref_id = %s", approval_id)) == 0
+
+    db(work)
+
+
+# --- found by the independent review of 2026-12-19 --------------------------------------------------------
+
+
+def test_many_approval_cycles_and_shutdowns_are_not_counted_as_crashes(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        rounds: dict[UUID, int] = {}
+
+        async def body(segment: Segment) -> Outcome:
+            n = rounds[segment.claim.run_id] = rounds.get(segment.claim.run_id, 0) + 1
+            if n > 5:
+                return DONE
+            async with segment.write() as conn:
+                await runs.request_approval(
+                    conn, segment.claim, f"call-{n}", "t", {}, "h", "STAFF_APPROVAL", 60
+                )
+            return Outcome("paused")
+
+        executor = Runs(pool, "live", body, max_recoveries=1)
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        for n in range(1, 6):
+            await executor.idle()
+            assert await status(pool, run_id) == "WAITING_APPROVAL", n
+            assert await decide(pool, (await approvals(pool, run_id))[f"call-{n}"][0])
+            await executor.sweep_once()
+        await executor.idle()
+        row = await fetch(pool, "SELECT status, epoch, counters FROM agent.run WHERE id = %s", run_id)
+        assert row == [{"status": "COMPLETED", "epoch": 6, "counters": {}}]
+
+    db(work)
+
+
+def test_a_cancel_that_arrives_while_the_run_is_reaching_its_approval_is_not_lost(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        go_on = asyncio.Event()
+        executor = Runs(pool, "live", asking(["call-1"], go_on))
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        while not await approvals(pool, run_id):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        assert await cancel(pool, run_id) == "RUNNING"
+        go_on.set()
+        await executor.idle()
+        assert await status(pool, run_id) == "CANCELLED"  # not WAITING_APPROVAL for a day
+        assert (await approvals(pool, run_id))["call-1"][1] == "CANCELLED"
+        assert (await events(pool, run_id))[-1] == "run.cancelled"
+
+    db(work)
+
+
+def test_cancelling_a_run_nobody_has_taken_yet_ends_it_at_once(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        executor = Runs(pool, "live", gated(asyncio.Event()))
+        run_id = await new_run(pool)  # queued; no instance has taken it
+        assert await cancel(pool, run_id) == "CANCELLED"
+        assert await status(pool, run_id) == "CANCELLED"
+        assert not await executor.kick(A, run_id)
+        assert await work_rows(pool, run_id) == 0
+        assert await events(pool, run_id) == ["run.cancelled"]
+
+    db(work)
+
+
+def test_a_database_failure_leaves_the_run_to_be_recovered_instead_of_failing_it(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        seen: set[UUID] = set()
+
+        async def body(segment: Segment) -> Outcome:
+            if segment.claim.run_id not in seen:
+                seen.add(segment.claim.run_id)
+                raise OperationalError("the connection is gone")
+            return DONE
+
+        executor = Runs(pool, "live", body)
+        run_id = await new_run(pool)
+        await executor.kick(A, run_id)
+        await executor.idle()
+        assert await status(pool, run_id) == "RUNNING"  # nothing concluded
+        await lease_runs_out(pool, run_id)
+        await settle(executor, 1)
+        row = await fetch(pool, "SELECT status, counters FROM agent.run WHERE id = %s", run_id)
+        assert row == [{"status": "COMPLETED", "counters": {"recoveries": 1}}]
+
+    db(work)
+
+
+def test_an_instance_that_is_full_still_does_the_other_kinds_of_work(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        for _ in range(3):
+            await new_run(pool)  # three RECOVER rows, due now
+        assert len(await runs.due_work(pool, 20, True)) == 3
+        assert await runs.due_work(pool, 2, False) == []
+
+    db(work)

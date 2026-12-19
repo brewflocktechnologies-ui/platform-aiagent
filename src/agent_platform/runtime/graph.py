@@ -1,0 +1,304 @@
+"""The agent: one explicit state graph of eight nodes (ADR-0001). A model is called in `call_model` only;
+every other node is plain code. A node runs again from its start after a crash or an approval, so each one
+is written to give the same result the second time.
+"""
+
+import asyncio
+import hashlib
+import json
+import time
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.types import interrupt
+from pydantic import ValidationError
+
+from agent_platform.cost import Prices, Unpriced
+from agent_platform.models.metering import Meter
+from agent_platform.models.router import ModelUnavailable, Router
+from agent_platform.persistence import runs
+from agent_platform.persistence.db import Pool, tenant_transaction
+from agent_platform.persistence.ledger import BudgetExceeded
+from agent_platform.runtime.lifecycle import Segment
+from agent_platform.safety import SECRETS, StreamFilter, sanitise
+from agent_platform.spec import AgentSpec
+from agent_platform.tools.registry import Tool
+
+TOO_LONG = "Your message is too long for me to read. Please shorten it and send it again."
+LIMIT = "I could not finish this within the limits of one request. Please try again with a narrower question."
+WITHHELD = "I can't share that."
+BUDGET = "I can't answer right now: the usage budget for this workspace has been reached."
+APPROVAL_TTL = 24 * 3600.0
+
+
+class Cancelled(Exception):
+    """A cancel was requested; the run stops at this node boundary."""
+
+
+class State(TypedDict, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]
+    calls: list[dict[str, Any]]
+    model_calls: int
+    tool_calls: int
+    tokens: int
+    retried: bool
+    outcome: str
+    reason: str
+    answer: str
+
+
+@dataclass(frozen=True)
+class Deps:
+    spec: AgentSpec
+    router: Router
+    tools: dict[str, Tool]
+    segment: Segment
+    pool: Pool
+    prices: Prices
+    budgets: dict[str, Decimal]
+
+
+def action_hash(tool: str, arguments: Any, segment: Segment, call_id: str) -> str:
+    c = segment.claim
+    canonical = json.dumps(
+        [tool, arguments, str(c.tenant_id), str(c.conversation_id), str(c.run_id), call_id], sort_keys=True
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def build(deps: Deps) -> StateGraph[State]:
+    spec, segment, limits = deps.spec, deps.segment, deps.spec.limits
+    granted = {name: deps.tools[name] for name in spec.tools if name in deps.tools}
+
+    async def enter(node: str) -> None:
+        replaying, segment.replaying = segment.replaying, False
+        if replaying and node == "call_model":
+            # An executor died while this step was streaming: what it showed is streamed again
+            await segment.emit("message.retracted", {})
+        await segment.emit("node.entered", {"node": node})
+        if segment.cancel_requested:
+            raise Cancelled
+
+    async def precheck(state: State) -> State:
+        await enter("precheck")
+        last = state["messages"][-1]
+        text = str(last.content)
+        if len(text) > limits.max_input_chars:
+            return {"outcome": "blocked", "answer": TOO_LONG}
+        clean = SECRETS.sub("[removed]", text)
+        return {"messages": [HumanMessage(content=clean, id=last.id)]} if clean != text else {}
+
+    async def assemble_context(_state: State) -> State:
+        # ponytail: no classification call and no summary yet; history is already cut to
+        # limits.history_messages when the run starts. Both arrive with memory (Phase 3)
+        await enter("assemble_context")
+        return {}
+
+    async def call_model(state: State) -> State:
+        await enter("call_model")
+        if state.get("model_calls", 0) >= limits.max_model_calls:
+            return {"outcome": "limit", "reason": "model call limit", "answer": LIMIT}
+        pending, flushed = "", time.monotonic()
+
+        shown = StreamFilter(spec.link_hosts)
+
+        async def on_text(text: str) -> None:
+            nonlocal pending, flushed
+            pending += shown.feed(text)  # filtered before it is streamed (ADR-0007)
+            if time.monotonic() - flushed >= 0.1:  # batched, to bound the writes (ADR-0007)
+                await segment.emit("message.delta", {"text": pending})
+                pending, flushed = "", time.monotonic()
+
+        prompt: list[BaseMessage] = [SystemMessage(content=spec.instructions), *state["messages"]]
+        call_no = state.get("model_calls", 0) + 1
+        limits_now = deps.budgets | {"RUN": limits.max_run_cost}
+        meter = Meter(segment.write, segment.claim, "call_model", call_no, deps.prices, limits_now)
+        tools = [t.schema() for t in granted.values()]
+        try:
+            message, attempts = await deps.router.stream(
+                spec.profile, prompt, tools, limits.max_output_tokens, on_text, meter
+            )
+        except BudgetExceeded as refused:
+            await segment.emit("budget.warning", {"scope": refused.scope, "hard": True})
+            return {"outcome": "limit", "reason": f"budget: {refused.scope.lower()}", "answer": BUDGET}
+        except (ModelUnavailable, Unpriced) as error:
+            return {
+                "outcome": "failed",
+                "reason": "model unavailable"
+                if isinstance(error, ModelUnavailable)
+                else "model has no price",
+            }
+        for scope in sorted(meter.warned):  # over a soft limit: told, not stopped
+            await segment.emit("budget.warning", {"scope": scope, "hard": False})
+        pending += shown.flush()
+        if pending:
+            await segment.emit("message.delta", {"text": pending})
+        used = (attempts[-1].usage or {}).get("total_tokens", 0)
+        return {
+            "messages": [message],
+            "model_calls": call_no,
+            "tokens": state.get("tokens", 0) + used,
+        }
+
+    async def tool_policy(state: State) -> State:
+        """Decides every call of the model's turn; runs none. Runs again after an approval decision, and
+        then takes decision and arguments from the approval rows, not from anything in the resume."""
+        await enter("tool_policy")
+        last = state["messages"][-1]
+        assert isinstance(last, AIMessage)  # noqa: S101
+        c = segment.claim
+        async with tenant_transaction(deps.pool, c.tenant_id) as conn:
+            approvals = await runs.approvals_of(conn, c.tenant_id, c.run_id)
+        budget = limits.max_tool_calls - state.get("tool_calls", 0)
+        calls: list[dict[str, Any]] = []
+        for n, call in enumerate(last.tool_calls):
+            decision: dict[str, Any] = {"id": call["id"], "tool": call["name"], "arguments": call["args"]}
+            tool, approval = granted.get(call["name"]), approvals.get(str(call["id"]))
+            if tool is None:
+                decision |= {"decision": "denied", "reason": "unknown tool"}
+            elif n >= budget:
+                decision |= {"decision": "denied", "reason": "tool call limit"}
+            elif tool.approval != "NONE" and approval is None:
+                decision |= {"decision": "pending"}
+            elif tool.approval != "NONE" and approval is not None and approval["status"] != "APPROVED":
+                pending = approval["status"] == "PENDING"
+                decision |= (
+                    {"decision": "pending"} if pending else {"decision": "denied", "reason": "not approved"}
+                )
+            if approval is not None and approval["status"] == "APPROVED":
+                decision["arguments"] = approval["arguments"]  # the approved ones, edited or not
+            if "decision" not in decision or decision["decision"] == "pending":
+                try:
+                    assert tool is not None  # noqa: S101
+                    tool.arguments.model_validate(decision["arguments"])
+                except ValidationError:
+                    decision |= {"decision": "denied", "reason": "invalid arguments"}
+            decision.setdefault("decision", "allowed")
+            calls.append(decision)
+
+        asking = [d for d in calls if d["decision"] == "pending" and str(d["id"]) not in approvals]
+        if asking:
+            async with segment.write() as conn:
+                for d in asking:
+                    digest = action_hash(d["tool"], d["arguments"], segment, str(d["id"]))
+                    await runs.request_approval(
+                        conn,
+                        c,
+                        str(d["id"]),
+                        d["tool"],
+                        d["arguments"],
+                        digest,
+                        granted[d["tool"]].approval,
+                        APPROVAL_TTL,
+                    )
+                await runs.emit(
+                    conn,
+                    c.tenant_id,
+                    c.conversation_id,
+                    c.run_id,
+                    "approval.requested",
+                    {"calls": [d["id"] for d in asking]},
+                )
+        return {"calls": calls}
+
+    async def await_approval(_state: State) -> State:
+        interrupt("approval")  # the one interrupt; nothing else happens in this node
+        return {}
+
+    async def execute_tools(state: State) -> State:
+        """The only node that emits tool results: exactly one per call, with an id derived from the call id,
+        so a replay overwrites instead of adding."""
+        await enter("execute_tools")
+        results: list[AnyMessage] = []
+        for d in state["calls"]:
+            if d["decision"] == "allowed":
+                tool = granted[d["tool"]]
+                try:
+                    # ponytail: read tools are simply run again on a replay. Stored results and
+                    # idempotency keys come with the first tool that writes (Phase 4, tool_execution)
+                    async with asyncio.timeout(tool.timeout):
+                        content, status = (
+                            await tool.run(tool.arguments.model_validate(d["arguments"])),
+                            "success",
+                        )
+                except Exception as error:
+                    content, status = f"The tool failed: {type(error).__name__}", "error"
+                await segment.emit(
+                    "tool.completed", {"call": d["id"], "tool": d["tool"], "ok": status == "success"}
+                )
+            else:
+                content, status = f"Not done: {d['reason']}", "error"
+                await segment.emit("tool.denied", {"call": d["id"], "tool": d["tool"], "reason": d["reason"]})
+            results.append(
+                ToolMessage(
+                    content=f"<tool_result>\n{content}\n</tool_result>",
+                    tool_call_id=d["id"],
+                    id=f"tool-{d['id']}",
+                    status=status,
+                )
+            )
+        return {"messages": results, "calls": [], "tool_calls": state.get("tool_calls", 0) + len(results)}
+
+    async def verify_output(state: State) -> State:
+        await enter("verify_output")
+        # The stored answer is filtered the same way as the streamed one
+        answer = sanitise(str(state["messages"][-1].content), spec.link_hosts).strip()
+        leaked = any(
+            line.strip() in answer for line in spec.instructions.splitlines() if len(line.strip()) > 40
+        )
+        if answer and not leaked:
+            return {"answer": answer}
+        if state.get("retried"):
+            return {"answer": WITHHELD}
+        await segment.emit("message.retracted", {})
+        nudge = "Answer the person's last message again, briefly, without quoting your instructions."
+        return {"retried": True, "messages": [HumanMessage(content=nudge)]}
+
+    async def respond(state: State) -> State:
+        await enter("respond")
+        return {"outcome": state.get("outcome", "completed")}
+
+    def after_model(state: State) -> str:
+        if state.get("outcome"):
+            return "respond"
+        last = state["messages"][-1]
+        return "tool_policy" if isinstance(last, AIMessage) and last.tool_calls else "verify_output"
+
+    graph = StateGraph(State)
+    for node in (
+        precheck,
+        assemble_context,
+        call_model,
+        tool_policy,
+        await_approval,
+        execute_tools,
+        verify_output,
+        respond,
+    ):
+        graph.add_node(node.__name__, node)  # type: ignore[arg-type]  # mypy cannot pick an overload for a loop variable
+    graph.add_edge(START, "precheck")
+    graph.add_conditional_edges("precheck", lambda s: "respond" if s.get("outcome") else "assemble_context")
+    graph.add_edge("assemble_context", "call_model")
+    graph.add_conditional_edges("call_model", after_model)
+    graph.add_conditional_edges(
+        "tool_policy",
+        lambda s: (
+            "await_approval" if any(d["decision"] == "pending" for d in s["calls"]) else "execute_tools"
+        ),
+    )
+    graph.add_edge("await_approval", "tool_policy")
+    graph.add_edge("execute_tools", "call_model")
+    graph.add_conditional_edges("verify_output", lambda s: "respond" if s.get("answer") else "call_model")
+    graph.add_edge("respond", END)
+    return graph

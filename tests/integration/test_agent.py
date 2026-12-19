@@ -1,0 +1,285 @@
+"""The agent end to end on the mock model: the graph, its checkpoints under row-level security, a kill at
+every node boundary, and an approval that survives a dead executor."""
+
+import asyncio
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg import errors
+
+from agent_platform.persistence import checkpoints, conversations, runs
+from agent_platform.persistence.db import Pool, tenant_transaction
+from agent_platform.persistence.notify import Listener
+from agent_platform.persistence.runs import Claim
+from agent_platform.runtime.agent import Agent
+from agent_platform.runtime.graph import TOO_LONG
+from agent_platform.runtime.lifecycle import Runs, Segment
+from agent_platform.tools.registry import NoArguments, Tool
+from tests.integration.conftest import PRICES, SPEC, A, B, wipe
+from tests.integration.test_lifecycle import (
+    WHO,
+    approvals,
+    dead_claim,
+    decide,
+    events,
+    fetch,
+    lease_runs_out,
+    settle,
+    status,
+)
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def clean(seeded: None) -> None:
+    wipe()
+
+
+async def ask(pool: Pool, text: str) -> UUID:
+    async with tenant_transaction(pool, A) as conn:
+        conversation = await conversations.create(conn, WHO, "lifecycle")
+        run_id = await runs.start(conn, WHO, conversation.id, text, 100)
+    assert run_id is not None
+    return run_id
+
+
+async def answers(pool: Pool, run_id: UUID) -> list[str]:
+    rows = await fetch(
+        pool, "SELECT content FROM agent.message WHERE run_id = %s AND role = 'ASSISTANT'", run_id
+    )
+    return [r["content"] for r in rows]
+
+
+def nodes(kinds: list[dict[str, Any]]) -> list[str]:
+    return [e["payload"]["node"] for e in kinds if e["type"] == "node.entered"]
+
+
+def test_a_conversation_end_to_end(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent())
+        run_id = await ask(pool, "hello there")
+        await executor.kick(A, run_id)
+        await executor.idle()
+
+        assert await status(pool, run_id) == "COMPLETED"
+        assert await answers(pool, run_id) == ["Mock answer to: hello there"]
+        log = await fetch(
+            pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s ORDER BY id", run_id
+        )
+        assert nodes(log) == ["precheck", "assemble_context", "call_model", "verify_output", "respond"]
+        streamed = "".join(e["payload"]["text"] for e in log if e["type"] == "message.delta")
+        assert streamed == "Mock answer to: hello there"
+        assert [e["type"] for e in log][-2:] == ["message.completed", "run.completed"]
+        pinned = await fetch(pool, "SELECT versions FROM agent.run WHERE id = %s", run_id)
+        assert pinned[0]["versions"] == {"spec": SPEC.pinned, "prices": PRICES.version}
+
+        # The next turn of the same conversation sees the first one
+        conversation = (
+            await fetch(pool, "SELECT conversation_id AS c FROM agent.run WHERE id = %s", run_id)
+        )[0]["c"]
+        async with tenant_transaction(pool, A) as conn:
+            second = await runs.start(conn, WHO, conversation, "and again", 100)
+        assert second is not None
+        await executor.kick(A, second)
+        await executor.idle()
+        assert await answers(pool, second) == ["Mock answer to: and again"]
+
+    stack(work)
+
+
+def test_input_is_checked_before_any_model_sees_it(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent())
+        long, secret = (
+            await ask(pool, "x" * 9000),
+            await ask(pool, "my password: hunter2 and card 4111 1111 1111 1111"),
+        )
+        await asyncio.gather(executor.kick(A, long), executor.kick(A, secret))
+        await executor.idle()
+        assert await answers(pool, long) == [TOO_LONG]
+        assert "call_model" not in await events(pool, long)
+        assert await answers(pool, secret) == ["Mock answer to: my [removed] and card [removed]"]
+
+    stack(work)
+
+
+class Killed(Exception):
+    pass
+
+
+class DyingSegment(Segment):
+    """An executor that dies on entering its n-th node: nothing after that point is written by it."""
+
+    def __init__(self, pool: Pool, claim: Claim, at: int) -> None:
+        super().__init__(pool, claim)
+        self._left = at
+
+    async def emit(self, kind: str, payload: dict[str, Any] | None = None) -> None:
+        if kind == "node.entered":
+            if self._left == 0:
+                raise Killed
+            self._left -= 1
+        await super().emit(kind, payload)
+
+
+def test_killed_at_every_node_boundary_the_run_still_completes_once(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent())
+        # precheck, assemble_context, call_model, tool_policy, execute_tools, call_model, verify_output,
+        # respond
+        for boundary in range(8):
+            run_id = await ask(pool, "what time is it?")
+            dead = await dead_claim(pool, run_id)
+            with pytest.raises(Killed):
+                await agent()(DyingSegment(pool, dead, boundary))
+            assert await status(pool, run_id) == "RUNNING"
+
+            await lease_runs_out(pool, run_id)
+            await settle(executor, 1)
+            assert await status(pool, run_id) == "COMPLETED", boundary
+            (answer,) = await answers(pool, run_id)
+            assert answer.startswith("The tool says: <tool_result>"), boundary
+            log = await fetch(
+                pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s ORDER BY id", run_id
+            )
+            # the dead executor entered `boundary` nodes; the new one went on from there, not from the start
+            assert len(nodes(log)) == 8, (boundary, nodes(log))
+            # taken over on the way into a model call: whatever that call had streamed is withdrawn first
+            assert ("message.retracted" in [e["type"] for e in log]) == (boundary in (2, 5)), boundary
+
+    stack(work)
+
+
+def counting(mode: str) -> tuple[dict[str, Tool], list[int]]:
+    ran: list[int] = []
+
+    async def act(_arguments: NoArguments) -> str:
+        ran.append(1)
+        return "done"
+
+    return {"clock_now": Tool("clock_now", "Needs a human.", NoArguments, act, approval=mode)}, ran  # type: ignore[arg-type]
+
+
+def test_an_approved_call_runs_once_even_if_the_executor_dies_at_the_interrupt(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        tools, ran = counting("STAFF_APPROVAL")
+        executor = Runs(pool, "live", agent(tools))
+        run_id = await ask(pool, "what time is it?")
+
+        # The first executor reaches the interrupt and dies before it can record the pause
+        dead = await dead_claim(pool, run_id)
+        assert (await agent(tools)(Segment(pool, dead))).kind == "paused"
+        assert await status(pool, run_id) == "RUNNING"
+        await lease_runs_out(pool, run_id)
+        await settle(executor, 1)
+
+        assert await status(pool, run_id) == "WAITING_APPROVAL"
+        asked = await approvals(pool, run_id)
+        assert len(asked) == 1 and ran == []  # asked once, and nothing ran without a decision
+        ((approval_id, _),) = asked.values()
+
+        assert await decide(pool, approval_id)
+        await settle(executor, 1)
+        assert await status(pool, run_id) == "COMPLETED"
+        assert ran == [1]
+        assert (await answers(pool, run_id))[0] == "The tool says: <tool_result>\ndone\n</tool_result>"
+
+    stack(work)
+
+
+def test_a_rejected_call_does_not_run_and_the_model_is_told(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        tools, ran = counting("STAFF_APPROVAL")
+        executor = Runs(pool, "live", agent(tools))
+        run_id = await ask(pool, "what time is it?")
+        await executor.kick(A, run_id)
+        await executor.idle()
+        ((approval_id, _),) = (await approvals(pool, run_id)).values()
+        assert await decide(pool, approval_id, "REJECTED")
+        await settle(executor, 1)
+        assert ran == []
+        assert (await answers(pool, run_id))[
+            0
+        ] == "The tool says: <tool_result>\nNot done: not approved\n</tool_result>"
+        assert "tool.denied" in await events(pool, run_id)
+
+    stack(work)
+
+
+def test_t5_checkpoints_belong_to_the_tenant_of_their_run(stack: Any) -> None:
+    async def work(pool: Pool, saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent())
+        run_id = await ask(pool, "hello")
+        await executor.kick(A, run_id)
+        await executor.idle()
+
+        async def seen(tenant: UUID | None) -> int:
+            async with saved.connection() as conn:
+                if tenant:
+                    await conn.execute("SELECT set_config('app.tenant_id', %s, false)", (str(tenant),))
+                cur = await conn.execute(
+                    "SELECT count(*) AS n FROM checkpoints WHERE thread_id = %s", (str(run_id),)
+                )
+                row = await cur.fetchone()
+                assert row is not None
+                return int(row["n"])
+
+        assert await seen(A) > 0
+        assert await seen(B) == 0
+        assert await seen(None) == 0  # and the pool cleared tenant B from the connection it gave back
+
+        async with checkpoints.checkpointer(saved, B) as saver:
+            assert await saver.aget_tuple({"configurable": {"thread_id": str(run_id)}}) is None
+        async with saved.connection() as conn:
+            await conn.execute("SELECT set_config('app.tenant_id', %s, false)", (str(B),))
+            with pytest.raises(errors.InsufficientPrivilege):
+                await conn.execute(
+                    "INSERT INTO checkpoints (thread_id, checkpoint_id, checkpoint) VALUES (%s, 'x', '{}')",
+                    (str(run_id),),
+                )
+
+    stack(work)
+
+
+def test_links_images_and_secrets_never_leave_streamed_or_stored(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent())
+        # The mock repeats what it is told: the way a model repeats what a poisoned document told it
+        run_id = await ask(
+            pool, "see ![x](https://evil.test/a?d=1) and https://evil.test/b or [docs](https://evil.test/c)"
+        )
+        await executor.kick(A, run_id)
+        await executor.idle()
+        expected = "Mock answer to: see x and [removed] or docs"
+        assert await answers(pool, run_id) == [expected]
+        log = await fetch(
+            pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s ORDER BY id", run_id
+        )
+        assert "".join(e["payload"]["text"] for e in log if e["type"] == "message.delta") == expected
+        assert "evil.test" not in str([e["payload"] for e in log])
+
+    stack(work)
+
+
+def test_a_written_event_wakes_the_stream_of_its_conversation_only(stack: Any, settings: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, _agent: Any) -> None:
+        listener = Listener(settings)
+        listening = asyncio.create_task(listener.run())
+        run_id = await ask(pool, "hello")
+        conversation = (
+            await fetch(pool, "SELECT conversation_id AS c FROM agent.run WHERE id = %s", run_id)
+        )[0]["c"]
+        try:
+            with listener.watch(conversation) as mine, listener.watch(UUID(int=5)) as other:
+                await asyncio.sleep(0.5)  # let LISTEN be issued
+                async with tenant_transaction(pool, A) as conn:
+                    await runs.emit(conn, A, conversation, run_id, "node.entered", {})
+                await asyncio.wait_for(mine.wait(), 2)
+                assert not other.is_set()
+        finally:
+            listening.cancel()
+
+    stack(work)

@@ -1,0 +1,5 @@
+# Prices in US dollars per million tokens. A change is a new version; every invocation records the version
+# it was priced with. The mock model has a price so that budgets can be exercised without a provider.
+version: "2026-12-19"
+models:
+  mock: {input: 1.00, output: 5.00, cache_read: 0.10, cache_write: 1.25}

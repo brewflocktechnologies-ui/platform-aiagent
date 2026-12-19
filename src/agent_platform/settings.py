@@ -1,0 +1,50 @@
+"""Settings come from the environment only. A missing or unsafe value stops the process at start."""
+
+from decimal import Decimal
+from typing import Literal, Self
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    # Unset means production: the relaxed local rules need an explicit ENVIRONMENT=local
+    environment: Literal["local", "stage", "qa", "uat", "production"] = "production"
+    log_level: str = "INFO"
+
+    db_host: str
+    db_port: int = 5432
+    db_name: str = "platform"
+    db_user: str = "agent_app"
+    db_password: SecretStr = Field(validation_alias="AGENT_DB_PASSWORD")
+    db_pool_max: int = 10
+
+    auth_issuer: str
+    auth_jwks_url: str
+    auth_audience: str
+
+    ui_dir: str = "ui"
+
+    agent_spec: str = "agents/support.yaml"
+    # Off only where there is no database behind the API (unit tests)
+    run_workers: bool = True
+    run_lease_seconds: float = 30
+    max_active_runs: int = 8
+    tenant_run_cap: int = 20
+    stream_seconds: float = 300
+
+    # Hard limits in US dollars per UTC day (ADR-0013). Per-tenant overrides arrive with the admin API
+    prices: str = "agents/prices.yaml"
+    user_daily_budget: Decimal = Decimal(5)
+    tenant_daily_budget: Decimal = Decimal(50)
+
+    @model_validator(mode="after")
+    def _safe(self) -> Self:
+        if self.db_user in ("postgres", "platform_migrator"):
+            raise ValueError("DB_USER must be the least-privilege login agent_app, never an administrator")
+        if not self.db_password.get_secret_value():
+            raise ValueError("AGENT_DB_PASSWORD is empty")
+        # The keys may be fetched over the internal network; the issuer people sign in at must be https
+        if self.environment != "local" and not self.auth_issuer.startswith("https://"):
+            raise ValueError("AUTH_ISSUER must be https outside ENVIRONMENT=local")
+        return self

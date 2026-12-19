@@ -1,0 +1,109 @@
+import asyncio
+import re
+import socket
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import FastAPI, Request, Response
+from fastapi.staticfiles import StaticFiles
+
+from agent_platform.api import errors, routes
+from agent_platform.api.auth import TokenVerifier
+from agent_platform.cost import load_prices
+from agent_platform.models.mock import MockChatModel
+from agent_platform.models.router import Router
+from agent_platform.observability.logging import bind_request, configure, log
+from agent_platform.persistence import checkpoints
+from agent_platform.persistence.db import create_pool
+from agent_platform.persistence.notify import Listener
+from agent_platform.runtime.agent import Agent
+from agent_platform.runtime.lifecycle import Runs
+from agent_platform.settings import Settings
+from agent_platform.spec import load_spec
+from agent_platform.tools.registry import NATIVE
+
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def create_app(settings: Settings | None = None, verifier: TokenVerifier | None = None) -> FastAPI:
+    settings = settings or Settings()  # type: ignore[call-arg]  # values come from the environment
+    configure(settings.log_level)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # The pool opens without waiting, so the process starts while the database is away: /readyz says so
+        pool = create_pool(settings)
+        await pool.open(wait=False)
+        app.state.pool = pool
+        app.state.settings = settings
+        app.state.verifier = verifier or TokenVerifier(settings)
+        saved = checkpoints.create_pool(settings, settings.max_active_runs)
+        await saved.open(wait=False)
+        spec = load_spec(settings.agent_spec)
+        # ponytail: the mock model answers every profile until a provider key exists (owner decision D4);
+        # real models are added to these chains behind the gateway (ADR-0012)
+        router = Router({spec.profile: [("mock", MockChatModel())]})
+        lease = settings.run_lease_seconds
+        budgets = {"USER": settings.user_daily_budget, "TENANT": settings.tenant_daily_budget}
+        app.state.runs = Runs(
+            pool,
+            f"{socket.gethostname()}-{uuid4().hex[:8]}",
+            Agent(pool, saved, spec, router, NATIVE, load_prices(settings.prices), budgets),
+            lease=lease,
+            heartbeat=lease / 3,
+            max_active=settings.max_active_runs,
+        )
+        app.state.listener = Listener(settings)
+        listening = asyncio.create_task(app.state.listener.run()) if settings.run_workers else None
+        if settings.run_workers:
+            app.state.runs.start_sweeping()
+        log.info("started", environment=settings.environment, spec=spec.pinned)
+        yield
+        # Leases are given back first, so another instance takes the runs over at once
+        await app.state.runs.shutdown()
+        if listening:
+            listening.cancel()
+        await saved.close()
+        await pool.close()
+
+    # The contract is public in local only; elsewhere it is read from the repository
+    docs = "/api/docs" if settings.environment == "local" else None
+    app = FastAPI(
+        title="Agent API",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=docs,
+        redoc_url=None,
+        openapi_url="/api/openapi.json" if docs else None,
+    )
+
+    @app.middleware("http")
+    async def _request(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        given = request.headers.get("x-request-id", "")
+        request_id = given if _REQUEST_ID.fullmatch(given) else uuid4().hex
+        request.state.request_id = request_id
+        bind_request(request_id)
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        for name, value in _HEADERS.items():
+            response.headers.setdefault(name, value)
+        if request.url.path not in ("/healthz", "/readyz"):
+            log.info("request", method=request.method, path=request.url.path, status=response.status_code)
+        return response
+
+    errors.install(app)
+    app.include_router(routes.health)
+    app.include_router(routes.api)
+    # The console: static files only. Last, so it never shadows a route above
+    if Path(settings.ui_dir).is_dir():
+        app.mount("/", StaticFiles(directory=settings.ui_dir, html=True), name="console")
+    return app

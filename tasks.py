@@ -1,0 +1,244 @@
+"""Developer commands: uv run tasks.py <command>. The database and the gateway belong to the platform
+stack (INFRA/platform-infra); nothing here starts or migrates them."""
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+PLATFORM = ROOT.parent.parent
+PSQL = ["docker", "exec", "-i", "platform-db-local", "psql", "-U", "postgres", "-d", "platform", "-qAt"]
+HOST = "http://agent.platform.localhost"
+OPENAPI = "docs/api/openapi.json"
+SMOKE_TENANT = "00000000-0000-4000-8000-5a0c5a0c5a0c"
+
+
+def sh(*command: str, check: bool = True, stdin: str | None = None, quiet: bool = False) -> str:
+    done = subprocess.run(command, cwd=ROOT, input=stdin, text=True, capture_output=quiet)
+    if check and done.returncode:
+        sys.exit(done.returncode)
+    return (done.stdout or "").strip()
+
+
+def env_file(path: Path) -> dict[str, str]:
+    lines = path.read_text().splitlines() if path.exists() else []
+    return dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+
+
+def sql(query: str) -> str:
+    return sh(*PSQL, "-c", query, check=False, quiet=True)
+
+
+def running(container: str) -> bool:
+    return bool(sh("docker", "ps", "-q", "--filter", f"name=^{container}$", check=False, quiet=True))
+
+
+def doctor() -> None:
+    """What `up` needs, checked one by one."""
+    checks = {
+        "Docker is running": bool(sh("docker", "info", "--format", "{{.ID}}", check=False, quiet=True)),
+        "platform stack is up (gateway and database containers)": running("platform-traefik")
+        and running("platform-db-local"),
+        "platform database answers": sql("SELECT 1") == "1",
+        "schema agent is migrated (platform-db)": sql("SELECT to_regclass('agent.conversation')") != "",
+        "login agent_app exists (tasks.py db-role)": sql(
+            "SELECT 1 FROM pg_roles WHERE rolname = 'agent_app' AND rolcanlogin"
+        )
+        == "1",
+        ".env has AGENT_DB_PASSWORD": bool(env_file(ROOT / ".env").get("AGENT_DB_PASSWORD")),
+        "Keycloak is up (platform stack, identity)": running("platform-keycloak"),
+    }
+    for name, ok in checks.items():
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+    sys.exit(0 if all(checks.values()) else 1)
+
+
+def db_role() -> None:
+    """Creates or updates the login agent_app with platform-db's own roles.sql.
+
+    ponytail: roles.sql also needs the two platform passwords, read here from platform-infra's .env and
+    never printed. Goes away when platform-infra's db-roles job passes the agent password itself.
+    """
+    infra, mine = env_file(PLATFORM / "INFRA/platform-infra/.env"), env_file(ROOT / ".env")
+    variables = {
+        "app_password": infra["PLATFORM_APP_PASSWORD"],
+        "migrator_password": infra["PLATFORM_MIGRATOR_PASSWORD"],
+        "agent_password": mine["AGENT_DB_PASSWORD"],
+    }
+    sql = (PLATFORM / "DB/platform-db/deploy/ops/bootstrap/roles.sql").read_text()
+    # Passed on stdin, not on a command line
+    quoted = {name: value.replace("'", "''") for name, value in variables.items()}
+    settings = "".join(f"\\set {name} '{value}'\n" for name, value in quoted.items())
+    sh(*PSQL, "-v", "ON_ERROR_STOP=1", stdin=settings + sql)
+    print("agent_app is ready")
+
+
+def up() -> None:
+    sh("docker", "compose", "up", "-d", "--build", "--wait")
+    print(f"up: {HOST}")
+
+
+def down() -> None:
+    sh("docker", "compose", "down")
+
+
+def logs() -> None:
+    sh("docker", "compose", "logs", "-f", "--tail", "100")
+
+
+def test() -> None:
+    # The integration tests queue runs in the shared local database. A running service would take them and
+    # answer them itself, so it is stopped for the duration and started again afterwards.
+    was_up = running("platform-aiagent")
+    if was_up:
+        sh("docker", "compose", "stop", "agent-api", quiet=True)
+    try:
+        code = subprocess.run(["uv", "run", "pytest", "-q", *sys.argv[2:]], cwd=ROOT).returncode
+    finally:
+        if was_up:
+            sh("docker", "compose", "start", "agent-api", quiet=True)
+    sys.exit(code)
+
+
+def check() -> None:
+    """Every static gate. No check is skipped to pass."""
+    sh("uv", "run", "ruff", "format", "--check", ".")
+    sh("uv", "run", "ruff", "check", ".")
+    sh("uv", "run", "mypy")
+    sh("uv", "run", "lint-imports")
+    sh("uv", "run", "pip-audit", "--skip-editable")
+    sh("docker", "compose", "config", "--quiet")
+    # The API contract: a change must be made on purpose, with `uv run tasks.py openapi`
+    if openapi_now() != (ROOT / OPENAPI).read_text(encoding="utf-8"):
+        sys.exit(f"{OPENAPI} differs from the code: review the change, then run `uv run tasks.py openapi`")
+
+
+def openapi_now() -> str:
+    code = (
+        "import json; from tests.conftest import make_settings; "
+        "from agent_platform.api.app import create_app; "
+        "print(json.dumps(create_app(make_settings()).openapi(), indent=2, sort_keys=True))"
+    )
+    return sh("uv", "run", "python", "-c", code, quiet=True) + "\n"
+
+
+def openapi() -> None:
+    """Writes the API contract as the code has it now."""
+    (ROOT / OPENAPI).write_text(openapi_now(), encoding="utf-8", newline="\n")
+    print(f"wrote {OPENAPI}")
+
+
+def fetch(path: str) -> int:
+    # Python does not resolve *.localhost on Windows: call the gateway on loopback with the host name
+    request = urllib.request.Request(
+        f"http://127.0.0.1{path}", headers={"Host": HOST.removeprefix("http://")}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return int(response.status)
+    except urllib.error.HTTPError as error:
+        return error.code
+
+
+def smoke() -> None:
+    """The running container, through the gateway, and a real Keycloak token from inside the network."""
+    token = sh(
+        "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+    )
+    inside = (
+        """
+import json, sys, time, urllib.request as u, urllib.error as e
+def call(path, headers, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    headers = {'Content-Type': 'application/json', **headers}
+    request = u.Request('http://127.0.0.1:8000/api/v1' + path, data, headers)
+    try:
+        with u.urlopen(request, timeout=5) as response:
+            return response.status, json.loads(response.read())
+    except e.HTTPError as error:
+        return error.code, {}
+t = sys.stdin.read().strip()
+mine = {'Authorization': 'Bearer ' + t}
+forged = {'Authorization': 'Bearer ' + t[:-4] + 'AAAA'}
+print(call('/me', mine)[0], call('/me', {})[0], call('/me', forged)[0])
+member = {**mine, 'X-Tenant-ID': '"""
+        + SMOKE_TENANT
+        + """'}
+_, conversation = call('/conversations', member, {'title': 'smoke'})
+path = '/conversations/' + conversation.get('id', 'none') + '/messages'
+sent, _ = call(path, member, {'text': 'what time is it?'})
+answer = ''
+for _ in range(50):
+    listed = call(path, member)[1]
+    if len(listed) == 2:
+        answer = listed[1]['content']
+        break
+    time.sleep(0.2)
+print(sent, answer.startswith('The tool says'))
+"""
+    )
+    # A member for the token's person, in a tenant that exists only for this check and is removed after it.
+    # The values reach SQL as psql variables, never as text of the statement
+    subject = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))["sub"]
+    issuer = "http://auth.platform.localhost/realms/platform-dev"
+    psql = [*PSQL, "-v", f"tenant={SMOKE_TENANT}", "-v", f"issuer={issuer}", "-v", f"subject={subject}"]
+    clean = """
+DELETE FROM agent.pending_work WHERE tenant_id = :'tenant';
+DELETE FROM agent.budget_balance WHERE tenant_id = :'tenant';
+DELETE FROM agent.budget WHERE tenant_id = :'tenant';
+DELETE FROM agent.conversation WHERE tenant_id = :'tenant';
+DELETE FROM platform.tenant_membership WHERE tenant_id = :'tenant';
+DELETE FROM platform.tenant WHERE id = :'tenant';
+"""
+    seed = """
+INSERT INTO platform.tenant (id, tenant_key, name, status)
+VALUES (:'tenant', 'agent-smoke', 'Smoke', 'ACTIVE');
+WITH known AS (
+  SELECT user_id FROM platform.external_identity WHERE issuer = :'issuer' AND subject = :'subject'
+), made AS (
+  INSERT INTO platform.platform_user (id) SELECT gen_random_uuid() WHERE NOT EXISTS (SELECT 1 FROM known)
+  RETURNING id
+), linked AS (
+  INSERT INTO platform.external_identity (user_id, issuer, subject)
+  SELECT id, :'issuer', :'subject' FROM made RETURNING user_id
+)
+INSERT INTO platform.tenant_membership (tenant_id, user_id, role_code, status)
+SELECT :'tenant', user_id, 'TENANT_MEMBER', 'ACTIVE'
+FROM (SELECT user_id FROM known UNION ALL SELECT user_id FROM linked) who;
+"""
+    sh(*psql, "-v", "ON_ERROR_STOP=1", stdin=clean + seed)
+    try:
+        answers = sh(
+            "docker", "compose", "exec", "-T", "agent-api", "python", "-c", inside, stdin=token, quiet=True
+        )
+    finally:
+        sh(*psql, stdin=clean, check=False, quiet=True)
+    results = {
+        "gateway /healthz is 200": fetch("/healthz") == 200,
+        "gateway /readyz is 200 (database reachable as agent_app)": fetch("/readyz") == 200,
+        "gateway / serves the console": fetch("/") == 200,
+        "gateway does not route /api (404 from Traefik)": fetch("/api/v1/me") == 404,
+        "Keycloak token accepted; none and a tampered one refused": answers.startswith("200 401 401"),
+        "a member's message is queued and answered, with a tool call": answers.endswith("202 True"),
+    }
+    for name, ok in results.items():
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+    sys.exit(0 if all(results.values()) else 1)
+
+
+if __name__ == "__main__":
+    commands = {
+        f.__name__.replace("_", "-"): f
+        for f in (doctor, db_role, up, down, logs, test, check, smoke, openapi)
+    }
+    if len(sys.argv) < 2 or sys.argv[1] not in commands:
+        sys.exit("usage: uv run tasks.py <" + " | ".join(commands) + ">")
+    os.chdir(ROOT)
+    # Windows: tools that draw with Unicode fail on a redirected cp1252 stream without this
+    os.environ.setdefault("PYTHONUTF8", "1")
+    commands[sys.argv[1]]()

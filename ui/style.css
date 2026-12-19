@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+body { max-width: 28rem; margin: 3rem auto; padding: 0 1rem; }
+label { display: block; margin: .75rem 0; }
+input { display: block; width: 100%; padding: .5rem; font: inherit; box-sizing: border-box; }
+button { padding: .5rem 1rem; font: inherit; }
+#message { color: #b00020; min-height: 1.5rem; }
