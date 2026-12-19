@@ -72,3 +72,35 @@ async def messages(
         (who.tenant_id, conversation_id, limit),
     )
     return [Message.model_validate(row) for row in await cur.fetchall()]
+
+
+async def unsummarised(
+    conn: Conn, tenant_id: UUID, conversation_id: UUID, window: int, most: int = 40
+) -> tuple[str, list[tuple[str, str]], int]:
+    """The summary so far, the messages that have left the recent window and are not in it yet (oldest
+    first, at most `most`), and the seq the summary reaches once they are added."""
+    cur = await conn.execute(
+        "SELECT summary, summary_seq FROM agent.conversation WHERE tenant_id = %s AND id = %s",
+        (tenant_id, conversation_id),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return "", [], 0
+    cur = await conn.execute(
+        "SELECT seq, role, content FROM agent.message WHERE tenant_id = %s AND conversation_id = %s "
+        "AND seq > %s AND seq < (SELECT min(seq) FROM (SELECT seq FROM agent.message WHERE tenant_id = %s "
+        "AND conversation_id = %s ORDER BY seq DESC LIMIT %s) recent) ORDER BY seq LIMIT %s",
+        (tenant_id, conversation_id, row["summary_seq"], tenant_id, conversation_id, window, most),
+    )
+    older = await cur.fetchall()
+    through = older[-1]["seq"] if older else row["summary_seq"]
+    return row["summary"] or "", [(m["role"], m["content"]) for m in older], through
+
+
+async def summarise(conn: Conn, tenant_id: UUID, conversation_id: UUID, summary: str, through: int) -> None:
+    """Never moves backwards: a replayed step that summarised less changes nothing."""
+    await conn.execute(
+        "UPDATE agent.conversation SET summary = %s, summary_seq = %s, updated_at = now() "
+        "WHERE tenant_id = %s AND id = %s AND summary_seq < %s",
+        (summary, through, tenant_id, conversation_id, through),
+    )

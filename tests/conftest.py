@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from agent_platform.api.app import create_app
 from agent_platform.api.auth import TokenVerifier
 from agent_platform.settings import Settings
+from agent_platform.spec import Route
 
 ISSUER = "https://auth.test/realms/t"
 AUDIENCE = "agent-test"
@@ -53,6 +54,13 @@ def token(key: rsa.RSAPrivateKey) -> Callable[..., str]:
         return jwt.encode({k: v for k, v in body.items() if v is not None}, signing_key or key, algorithm)
 
     return make
+
+
+# The AgentSpec with task sorting switched on (it is off in agents/support.yaml)
+ROUTING = {
+    "simple": Route(profile="economy", when="A greeting, thanks, small talk, or a one-sentence question."),
+    "standard": Route(profile="balanced", when="Everything else, and anything you are unsure about."),
+}
 
 
 def make_settings(**overrides: Any) -> Settings:

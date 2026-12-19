@@ -10,6 +10,8 @@ import pytest
 from langgraph.checkpoint.base import empty_checkpoint
 from psycopg import errors
 
+from agent_platform.models.mock import MockChatModel
+from agent_platform.models.router import Router
 from agent_platform.persistence import checkpoints, conversations, runs
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.notify import Listener
@@ -18,7 +20,7 @@ from agent_platform.runtime.agent import Agent
 from agent_platform.runtime.graph import TOO_LONG
 from agent_platform.runtime.lifecycle import Runs, Segment
 from agent_platform.tools.registry import NoArguments, Tool
-from tests.integration.conftest import PRICES, SPEC, A, B, wipe
+from tests.integration.conftest import PRICES, ROUTED, SPEC, A, B, wipe
 from tests.integration.test_lifecycle import (
     WHO,
     approvals,
@@ -75,7 +77,7 @@ def test_a_conversation_end_to_end(stack: Any) -> None:
         assert streamed == "Mock answer to: hello there"
         assert [e["type"] for e in log][-2:] == ["message.completed", "run.completed"]
         pinned = await fetch(pool, "SELECT versions FROM agent.run WHERE id = %s", run_id)
-        assert pinned[0]["versions"] == {"spec": SPEC.pinned, "prices": PRICES.version}
+        assert pinned[0]["versions"] == {"spec": SPEC.pinned, "prices": PRICES.version, "prompts": "1"}
 
         # The next turn of the same conversation sees the first one
         conversation = (
@@ -313,5 +315,122 @@ def test_an_executor_that_lost_its_run_cannot_store_a_checkpoint(stack: Any) -> 
         async with checkpoints.checkpointer(saved, A, current) as saver:
             await saver.aput(thread, empty_checkpoint(), {}, {})
         assert await stored() == 1
+
+    stack(work)
+
+
+# --- sorting the task, and the conversation summary --------------------------------------------------------
+
+
+class Broken(MockChatModel):
+    async def _astream(self, *_: Any, **__: Any) -> Any:
+        raise ConnectionError("this model is away")
+        yield  # pragma: no cover
+
+
+async def invocations(pool: Pool, run_id: UUID) -> list[tuple[str, str]]:
+    rows = await fetch(
+        pool, "SELECT node, status FROM agent.model_invocation WHERE run_id = %s ORDER BY created_at", run_id
+    )
+    return [(r["node"], r["status"]) for r in rows]
+
+
+def test_a_task_is_sorted_by_the_cheap_model_and_answered_by_the_profile_of_its_category(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        asked: list[str] = []
+
+        class Spy(Router):
+            async def stream(self, profile: str, *args: Any, **kwargs: Any) -> Any:
+                asked.append(profile)
+                return await super().stream(profile, *args, **kwargs)
+
+        router = Spy({name: [("mock", MockChatModel())] for name in ROUTED.profiles})
+        executor = Runs(pool, "live", agent(spec=ROUTED, router=router))
+        for text, category, profile in (
+            ("hello there", "simple", "economy"),
+            ("please explain how refunds work for annual plans", "standard", "balanced"),
+        ):
+            asked.clear()
+            run_id = await ask(pool, text)
+            await executor.kick(A, run_id)
+            await executor.idle()
+            assert await answers(pool, run_id) == [f"Mock answer to: {text}"]
+            assert asked == ["economy", profile]  # the sorting call, then the answer
+            log = await fetch(pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s", run_id)
+            (sorted_as,) = [e["payload"] for e in log if e["type"] == "task.classified"]
+            assert sorted_as == {"category": category, "profile": profile, "summarised": 0}
+            # both calls are in the ledger, and neither shows in the answer stream
+            assert await invocations(pool, run_id) == [("assemble_context", "OK"), ("call_model", "OK")]
+            assert "".join(e["payload"]["text"] for e in log if e["type"] == "message.delta") == (
+                f"Mock answer to: {text}"
+            )
+
+    stack(work)
+
+
+def test_a_sorting_call_that_fails_never_fails_the_run(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        router = Router({"economy": [("mock", Broken())], "balanced": [("mock", MockChatModel())]}, retries=0)
+        executor = Runs(pool, "live", agent(spec=ROUTED, router=router))
+        run_id = await ask(pool, "hello there")
+        await executor.kick(A, run_id)
+        await executor.idle()
+        assert await status(pool, run_id) == "COMPLETED"
+        assert await answers(pool, run_id) == ["Mock answer to: hello there"]  # by the default profile
+        assert await invocations(pool, run_id) == [("assemble_context", "FAILED"), ("call_model", "OK")]
+        assert "task.classified" not in await events(pool, run_id)
+
+    stack(work)
+
+
+def test_messages_that_leave_the_recent_window_are_folded_into_the_summary(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        told: list[str] = []
+
+        class Spy(Router):
+            async def stream(self, profile: str, messages: Any, *args: Any, **kwargs: Any) -> Any:
+                if profile == "balanced":
+                    told.append(str(messages[0].content))
+                return await super().stream(profile, messages, *args, **kwargs)
+
+        short = SPEC.model_copy(update={"limits": SPEC.limits.model_copy(update={"history_messages": 2})})
+        router = Spy({name: [("mock", MockChatModel())] for name in ROUTED.profiles})
+        executor = Runs(pool, "live", agent(spec=short, router=router))
+        async with tenant_transaction(pool, A) as conn:
+            conversation = (await conversations.create(conn, WHO, "lifecycle")).id
+
+        async def turn(text: str) -> UUID:
+            async with tenant_transaction(pool, A) as conn:
+                run_id = await runs.start(conn, WHO, conversation, text, 100)
+            assert run_id is not None
+            await executor.kick(A, run_id)
+            await executor.idle()
+            assert await status(pool, run_id) == "COMPLETED"
+            return run_id
+
+        async def remembered() -> dict[str, Any]:
+            return (
+                await fetch(
+                    pool,
+                    "SELECT summary, summary_seq > 0 AS moved FROM agent.conversation WHERE id = %s",
+                    conversation,
+                )
+            )[0]
+
+        first = await turn("my order number is 4411")
+        assert await remembered() == {"summary": None, "moved": False}
+        assert await invocations(pool, first) == [("call_model", "OK")]  # nothing to sort or summarise
+        # The window is 3 messages (2 of history and the new one). The second turn still fits
+        await turn("it arrived damaged")
+        assert (await remembered())["summary"] is None
+        # third turn: 5 messages, the 2 oldest leave the window and are summarised
+        third = await turn("what are my options?")
+        assert await remembered() == {"summary": "Summary of 2 earlier messages.", "moved": True}
+        assert await invocations(pool, third) == [("assemble_context", "OK"), ("call_model", "OK")]
+        assert "<conversation_summary>\nSummary of 2 earlier messages.\n</conversation_summary>" in told[-1]
+        assert "conversation_summary" not in told[0]
+        # fourth turn: only the 2 messages that left since are added
+        await turn("a refund please")
+        assert (await remembered())["summary"] == "Summary of 2 earlier messages."
 
     stack(work)

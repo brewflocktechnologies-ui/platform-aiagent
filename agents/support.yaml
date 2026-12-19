@@ -15,3 +15,13 @@ limits:
   history_messages: 20
   max_run_cost: 0.50
 profile: balanced
+# Sorting tasks by category is built and switched off: with today's two models the sorting call costs
+# about as much as a short answer, and the cheaper model saves less than that (measured 2026-12-19, test
+# report). Switch it on when `balanced` is a model that costs several times what `economy` does.
+#routing:
+#  simple:
+#    profile: economy
+#    when: A greeting, thanks, small talk, or a question that one sentence answers without any tool.
+#  standard:
+#    profile: balanced
+#    when: Everything else, and anything you are unsure about.

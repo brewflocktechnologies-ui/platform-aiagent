@@ -28,9 +28,11 @@ from agent_platform.cost import Prices, Unpriced
 from agent_platform.models.metering import Meter
 from agent_platform.models.router import ModelUnavailable, Router
 from agent_platform.observability import tracing
-from agent_platform.persistence import runs
+from agent_platform.observability.logging import log
+from agent_platform.persistence import conversations, runs
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.ledger import BudgetExceeded
+from agent_platform.runtime import prompts
 from agent_platform.runtime.lifecycle import Segment
 from agent_platform.safety import SECRETS, StreamFilter, sanitise
 from agent_platform.spec import AgentSpec
@@ -57,6 +59,8 @@ class State(TypedDict, total=False):
     outcome: str
     reason: str
     answer: str
+    summary: str
+    profile: str
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,7 @@ def action_hash(tool: str, arguments: Any, segment: Segment, call_id: str) -> st
 def build(deps: Deps) -> StateGraph[State]:
     spec, segment, limits = deps.spec, deps.segment, deps.spec.limits
     granted = {name: deps.tools[name] for name in spec.tools if name in deps.tools}
+    limits_now = deps.budgets | {"RUN": limits.max_run_cost}
 
     async def enter(node: str) -> None:
         replaying, segment.replaying = segment.replaying, False
@@ -100,11 +105,42 @@ def build(deps: Deps) -> StateGraph[State]:
         clean = SECRETS.sub("[removed]", text)
         return {"messages": [HumanMessage(content=clean, id=last.id)]} if clean != text else {}
 
-    async def assemble_context(_state: State) -> State:
-        # ponytail: no classification call and no summary yet; history is already cut to
-        # limits.history_messages when the run starts. Both arrive with memory (Phase 3)
+    async def assemble_context(state: State) -> State:
+        """Reads what the conversation remembers and, with one call of the cheapest model, sorts the task
+        and folds messages that have left the recent window into the summary. That call can only improve
+        the answer: when it fails, is refused or says something else, the run goes on without it."""
         await enter("assemble_context")
-        return {}
+        c = segment.claim
+        async with tenant_transaction(deps.pool, c.tenant_id) as conn:
+            summary, older, through = await conversations.unsummarised(
+                conn, c.tenant_id, c.conversation_id, limits.history_messages + 1
+            )
+        if not spec.routing and not older:
+            return {"summary": summary}
+        clean = [(role, SECRETS.sub("[removed]", text)[:1500]) for role, text in older]
+        prompt = prompts.triage(spec, summary, clean, str(state["messages"][-1].content))
+        # Call 0 of the run: the answering calls count from 1
+        meter = Meter(segment.write, c, "assemble_context", 0, deps.prices, limits_now)
+
+        async def unseen(_text: str) -> None:
+            return None
+
+        try:
+            message, _ = await deps.router.stream(spec.triage_profile, prompt, [], 400, unseen, meter)
+        except (BudgetExceeded, ModelUnavailable, Unpriced) as error:
+            log.warning("triage_skipped", reason=type(error).__name__)
+            return {"summary": summary}
+        category, rewritten = prompts.read_triage(message.text, spec)
+        if older and rewritten:
+            summary = SECRETS.sub("[removed]", rewritten)[:2000]
+            async with segment.write() as conn:
+                await conversations.summarise(conn, c.tenant_id, c.conversation_id, summary, through)
+        profile = spec.routing[category].profile if category else spec.profile
+        await segment.emit(
+            "task.classified",
+            {"category": category, "profile": profile, "summarised": len(older) if rewritten else 0},
+        )
+        return {"summary": summary, "profile": profile}
 
     async def call_model(state: State) -> State:
         await enter("call_model")
@@ -121,14 +157,14 @@ def build(deps: Deps) -> StateGraph[State]:
                 await segment.emit("message.delta", {"text": pending})
                 pending, flushed = "", time.monotonic()
 
-        prompt: list[BaseMessage] = [SystemMessage(content=spec.instructions), *state["messages"]]
+        instructions = prompts.system(spec, state.get("summary", ""))
+        prompt: list[BaseMessage] = [SystemMessage(content=instructions), *state["messages"]]
         call_no = state.get("model_calls", 0) + 1
-        limits_now = deps.budgets | {"RUN": limits.max_run_cost}
         meter = Meter(segment.write, segment.claim, "call_model", call_no, deps.prices, limits_now)
         tools = [t.schema() for t in granted.values()]
         try:
             message, attempts = await deps.router.stream(
-                spec.profile, prompt, tools, limits.max_output_tokens, on_text, meter
+                state.get("profile", spec.profile), prompt, tools, limits.max_output_tokens, on_text, meter
             )
         except BudgetExceeded as refused:
             await segment.emit("budget.warning", {"scope": refused.scope, "hard": True})

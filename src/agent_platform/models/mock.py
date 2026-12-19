@@ -4,10 +4,12 @@ Its rules are few and fixed, so a test can say exactly what it will answer:
 - after a tool result, it reports the result;
 - asked for the time, and given the tool `clock_now`, it calls that tool;
 - otherwise it answers "Mock answer to: <the message>";
+- asked to sort a task (the service's own triage prompt), it answers the JSON asked for;
 - a message that contains "slowly" is answered at two words a second, so that a run can be caught mid-answer.
 """
 
 import asyncio
+import json
 import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
@@ -36,7 +38,16 @@ class MockChatModel(BaseChatModel):
     def _answer(self, messages: list[BaseMessage], tools: list[dict[str, Any]]) -> AIMessage:
         last = messages[-1]
         calls: list[dict[str, Any]] = []
-        if isinstance(last, ToolMessage):
+        if "Reply with one JSON object" in str(messages[0].content):
+            # The sorting call (runtime/prompts.py): short requests are simple, and a summary says how
+            # many earlier messages it was given
+            asked = str(last.content)
+            request = asked.rsplit("<request>", 1)[-1].split("</request>")[0].split()
+            older = asked.split("<earlier_messages>")[-1].split("</earlier_messages>")[0].strip()
+            summary = f"Summary of {len(older.splitlines())} earlier messages." if "<earlier" in asked else ""
+            category = "simple" if len(request) <= 3 else "standard"
+            text = json.dumps({"category": category, "summary": summary})
+        elif isinstance(last, ToolMessage):
             text = f"The tool says: {last.content}"
         elif (
             isinstance(last, HumanMessage)
@@ -63,7 +74,10 @@ class MockChatModel(BaseChatModel):
     ) -> AsyncIterator[ChatGenerationChunk]:
         whole = self._answer(messages, kwargs.get("tools", []))
         words = re.findall(r"\S+\s*", str(whole.content)) or [""]
-        slow = isinstance(messages[-1], HumanMessage) and "slowly" in str(messages[-1].content)
+        sorting = "Reply with one JSON object" in str(messages[0].content)
+        slow = (
+            not sorting and isinstance(messages[-1], HumanMessage) and "slowly" in str(messages[-1].content)
+        )
         for i, word in enumerate(words):
             if slow:
                 await asyncio.sleep(0.5)

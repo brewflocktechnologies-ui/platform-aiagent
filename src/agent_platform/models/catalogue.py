@@ -14,12 +14,14 @@ from agent_platform.settings import Settings
 type Chains = dict[str, list[tuple[str, BaseChatModel]]]
 
 
-def chains(settings: Settings, profile: str) -> Chains:
+def chains(settings: Settings, profiles: set[str]) -> Chains:
     if not settings.model_gateway_url:
-        return {profile: [("mock", MockChatModel())]}
+        return {profile: [("mock", MockChatModel())] for profile in profiles}
     if settings.model_gateway_key is None:
         raise ValueError("MODEL_GATEWAY_URL is set without MODEL_GATEWAY_KEY")
     listed = yaml.safe_load(Path(settings.models).read_text())["profiles"]
+    if missing := profiles - set(listed):
+        raise ValueError(f"{settings.models} has no models for {sorted(missing)}")
     return {
         name: [
             (

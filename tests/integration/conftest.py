@@ -21,9 +21,9 @@ from agent_platform.models.router import Router
 from agent_platform.persistence import checkpoints
 from agent_platform.persistence.db import Pool, create_pool
 from agent_platform.runtime.agent import Agent
-from agent_platform.spec import load_spec
+from agent_platform.spec import AgentSpec, load_spec
 from agent_platform.tools.registry import NATIVE, Tool
-from tests.conftest import ISSUER, LOOP, make_client, make_settings
+from tests.conftest import ISSUER, LOOP, ROUTING, make_client, make_settings
 
 A, B = UUID("00000000-0000-4000-8000-aaaaaaaa0001"), UUID("00000000-0000-4000-8000-aaaaaaaa0002")
 ALICE, ALAN, BOB, REVOKED, OLGA = (UUID(f"10000000-0000-4000-8000-aaaaaaaa000{n}") for n in (1, 2, 3, 4, 5))
@@ -113,6 +113,7 @@ async def value(conn: Any, query: str) -> Any:
 
 
 SPEC = load_spec("agents/support.yaml")
+ROUTED = SPEC.model_copy(update={"routing": ROUTING})
 PRICES = load_prices("agents/prices.yaml")
 BUDGETS = {"USER": Decimal(1000), "TENANT": Decimal(1000)}
 
@@ -140,10 +141,13 @@ def stack(settings: Any) -> Callable[[Work], Any]:
             async with create_pool(wide) as pool, checkpoints.create_pool(wide, 4) as saved:
 
                 def agent(
-                    tools: dict[str, Tool] = NATIVE, budgets: dict[str, Decimal] | None = None
+                    tools: dict[str, Tool] = NATIVE,
+                    budgets: dict[str, Decimal] | None = None,
+                    spec: AgentSpec | None = None,
+                    router: Router | None = None,
                 ) -> Agent:
-                    router = Router({"balanced": [("mock", MockChatModel())]})
-                    return Agent(pool, saved, SPEC, router, tools, PRICES, budgets or BUDGETS)
+                    router = router or Router({name: [("mock", MockChatModel())] for name in ROUTED.profiles})
+                    return Agent(pool, saved, spec or SPEC, router, tools, PRICES, budgets or BUDGETS)
 
                 return await work(pool, saved, agent)
 

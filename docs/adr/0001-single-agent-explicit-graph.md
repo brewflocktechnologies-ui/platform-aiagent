@@ -46,3 +46,12 @@ flowchart LR
 - Eight nodes of our own code to maintain and test; each is a plain function testable without a model.
 - We depend on `langgraph` core and the Postgres checkpointer only, pinned exactly.
 - Planning is a prompt behaviour inside `call_model`, not a node. A plan node is added only if evaluation shows a need.
+
+## As built: `assemble_context` (Phase 2, 2026-12-19)
+
+- One call on the AgentSpec's `triage_profile` (`economy`), made only when there is something for it to do: the spec has `routing`, or messages have left the recent window. It is call 0 of the run in the ledger, metered and traced like any other, and nothing it says is shown to the person.
+- **Sorting:** the reply names one of the spec's categories; the category's profile answers the task. A reply that is not exactly a known category changes nothing.
+- **Summary:** `conversation.summary` stands for the messages up to `summary_seq`. Messages that have left the window since (at most 40 per run, secrets removed, 1,500 characters each) are folded in. The summary reaches the answering model inside tags, as data.
+- **It cannot fail a run:** a refused hold, an unavailable model or an unreadable reply leaves the run on its default profile with the summary it had.
+- **Sorting is off in `agents/support.yaml`.** Measured on Gemini: the sorting call cost $0.000043 for a greeting whose answer cost $0.000037, and the two profiles differ by less than a factor of two in price. It pays only when `balanced` is several times dearer than `economy`.
+- Not built here: retrieved passages and memory in the context, and dropping parts in a fixed order when over a token budget (R-19); they come with Phase 3.

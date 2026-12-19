@@ -58,7 +58,7 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         saved = checkpoints.create_pool(settings, settings.max_active_runs)
         await saved.open(wait=False)
         spec = load_spec(settings.agent_spec)
-        router = Router(chains(settings, spec.profile))
+        router = Router(chains(settings, spec.profiles))
         log.info("models", **{name: [m for m, _ in chain] for name, chain in router.profiles.items()})
         lease = settings.run_lease_seconds
         budgets = {"USER": settings.user_daily_budget, "TENANT": settings.tenant_daily_budget}

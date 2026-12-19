@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -281,9 +282,14 @@ print(call('/conversations/' + conversation + '/messages', {'text': text})['run_
                 sys.exit(f"FAIL  {what} (waited {seconds} s)")
             time.sleep(0.5)
 
+    # On the mock model, whatever .env says: only it can be told to answer slowly enough to be caught
+    # (a second env file, because Windows has no empty environment variable to override .env with)
+    mock = Path(tempfile.gettempdir()) / "platform-aiagent-mock.env"
+    mock.write_text("MODEL_GATEWAY_URL=\n")
+    on_mock = ("docker", "compose", "--env-file", ".env", "--env-file", str(mock))
     sh("docker", "rm", "-f", second, check=False, quiet=True)
-    sh("docker", "compose", "up", "-d", "--wait", quiet=True)
-    sh("docker", "compose", "run", "-d", "--name", second, "agent-api", quiet=True)
+    sh(*on_mock, "up", "-d", "--wait", quiet=True)
+    sh(*on_mock, "run", "-d", "--name", second, "agent-api", quiet=True)
     health = "{{.State.Health.Status}}"
     try:
         wait(
@@ -369,7 +375,7 @@ QUESTION = 'A farmer has 17 sheep, sells 5, then buys twice what is left. How ma
 async def main():
     settings = Settings()
     prices, failed = load_prices(settings.prices), False
-    for chain in chains(settings, 'balanced').values():
+    for chain in chains(settings, {'balanced'}).values():
         for name, model in chain:
             plain = model.model_copy(update={'include_response_headers': True})
             whole = await plain.ainvoke(QUESTION, max_tokens=512)

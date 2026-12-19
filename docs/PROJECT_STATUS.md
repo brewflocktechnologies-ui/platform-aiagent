@@ -21,7 +21,7 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 | Tool registry and one read tool (`clock_now`); approval path through the graph | `tools/registry.py` | Approval tested with a stand-in tool; the real writing tools are Phase 4 |
 | API: send a message (202), list messages, cancel a run, event stream (SSE from stored rows, resumable) | `api/routes.py`, `docs/api/openapi.json` | 3 integration tests; live check with a real Keycloak token. The stream is woken by `LISTEN`/`NOTIFY` |
 | Output filter: links, images and secret patterns removed from streamed and stored text | `safety.py` | 27 unit tests (every case also streamed in 200 random splits), 1 integration test |
-| Schema, in `DB\platform-db` on local branch `story/PRODUCTOPS-28`, committed, not pushed, applied to the local database | V47 to V56: `run`, `message`, `run_event`, `pending_work`, `approval`, the checkpoint tables, `budget_balance`, `reservation`, `model_invocation`, `budget` | Its three isolation tests pass |
+| Schema, in `DB\platform-db` on local branch `story/PRODUCTOPS-28`, committed, not pushed, applied to the local database | V47 to V57: `run`, `message`, `run_event`, `pending_work`, `approval`, the checkpoint tables, `budget_balance`, `reservation`, `model_invocation`, `budget`, `conversation.summary_seq` | Its three isolation tests pass |
 
 ### Changed from the Phase 0 design
 
@@ -43,7 +43,7 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 | Usage contract test | **Met, live** (`tasks.py model-check`): both Gemini models, plain and streamed, priced by us equal the cost the gateway reports. Not a recorded response, so it does not run in CI; cache and thinking tokens were zero in the checked calls |
 | Model gateway profile (LiteLLM), proxy makes no attempt of its own | **Met** on Gemini (owner decision D4, 2026-12-19); retries zero in its config. No database for the proxy yet, so one key and no spend log. Its image has 4 fixable HIGH findings |
 | Langfuse trace matches the ledger; spike: Langfuse on the shared PostgreSQL | **Met** on a local Langfuse (`tasks.py trace-check`): model calls, tokens and cost of a trace equal the ledger rows of the run. Spike passed: Langfuse uses database `langfuse` on the shared PostgreSQL. Cloud keys can replace the local host and keys later |
-| Prompts module, task classification call, conversation summary | **Not built**: instructions live in the AgentSpec; classification and summary need a real model |
+| Prompts module, task classification call, conversation summary | **Met**: `runtime/prompts.py` (version pinned on each run); one economy call sorts the task and folds messages that left the recent window into `conversation.summary`. Sorting is built and tested but **switched off in the AgentSpec**: with today's two models it costs more than it saves. The summary works without it |
 | Native read tools on business data | **Partly**: `clock_now` only; the support-desk tools come with their tables (Phase 4) |
 | Static gates, image build and scan, Compose validation, OpenAPI baseline | Met |
 
@@ -143,7 +143,7 @@ The consolidated list is in the research report, section 6. Items that gate a ph
 
 ## Test status
 
-121 tests, all passing, on 2026-12-19 (72 unit, 49 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+127 tests, all passing, on 2026-12-19 (75 unit, 52 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
 
 ## Architecture decisions
 

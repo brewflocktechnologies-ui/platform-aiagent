@@ -13,6 +13,7 @@ from agent_platform.observability import tracing
 from agent_platform.persistence import conversations, runs
 from agent_platform.persistence.checkpoints import checkpointer
 from agent_platform.persistence.db import Pool
+from agent_platform.runtime import prompts
 from agent_platform.runtime.graph import Cancelled, Deps, State, build
 from agent_platform.runtime.lifecycle import Outcome, Segment
 from agent_platform.spec import AgentSpec
@@ -83,7 +84,11 @@ class Agent:
     async def _first_input(self, segment: Segment) -> State:
         mine = segment.claim
         async with segment.write() as conn:
-            await runs.pin(conn, mine, {"spec": self._spec.pinned, "prices": self._prices.version})
+            await runs.pin(
+                conn,
+                mine,
+                {"spec": self._spec.pinned, "prices": self._prices.version, "prompts": prompts.VERSION},
+            )
             # The person's new message is the last row: it was stored when the run was created
             past = await conversations.history(
                 conn, mine.tenant_id, mine.conversation_id, self._spec.limits.history_messages + 1
