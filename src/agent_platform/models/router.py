@@ -59,6 +59,10 @@ class Router:
         self._failures: dict[str, int] = {}
         self._resting_until: dict[str, float] = {}
 
+    @property
+    def profiles(self) -> dict[str, list[tuple[str, BaseChatModel]]]:
+        return self._profiles
+
     async def stream(
         self,
         profile: str,

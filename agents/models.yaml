@@ -1,0 +1,4 @@
+# Which models answer each profile, in order: the first that works (ADR-0012). The names are the gateway's
+# (gateway/config.yaml). Used only when a gateway is configured; without one the mock model answers.
+profiles:
+  balanced: [gemini-3.5-flash-lite, gemini-3.1-flash-lite]

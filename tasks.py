@@ -215,13 +215,13 @@ _, conversation = call('/conversations', member, {'title': 'smoke'})
 path = '/conversations/' + conversation.get('id', 'none') + '/messages'
 sent, _ = call(path, member, {'text': 'what time is it?'})
 answer = ''
-for _ in range(50):
+for _ in range(150):
     listed = call(path, member)[1]
     if len(listed) == 2:
         answer = listed[1]['content']
         break
     time.sleep(0.2)
-print(sent, answer.startswith('The tool says'))
+print(sent, bool(answer.strip()))
 """
     )
     with member_tenant(token):
@@ -234,7 +234,7 @@ print(sent, answer.startswith('The tool says'))
         "gateway / serves the console": fetch("/") == 200,
         "gateway does not route /api (404 from Traefik)": fetch("/api/v1/me") == 404,
         "Keycloak token accepted; none and a tampered one refused": answers.startswith("200 401 401"),
-        "a member's message is queued and answered, with a tool call": answers.endswith("202 True"),
+        "a member's message is queued and answered": answers.endswith("202 True"),
     }
     for name, ok in results.items():
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
@@ -350,10 +350,65 @@ print(call('/conversations/' + conversation + '/messages', {'text': text})['run_
     sys.exit(0 if all(results.values()) else 1)
 
 
+MODEL_CHECK = """
+import asyncio, sys
+from decimal import Decimal
+from agent_platform.cost import load_prices, normalise
+from agent_platform.models.catalogue import chains
+from agent_platform.settings import Settings
+
+QUESTION = 'A farmer has 17 sheep, sells 5, then buys twice what is left. How many now? Only the number.'
+
+async def main():
+    settings = Settings()
+    prices, failed = load_prices(settings.prices), False
+    for chain in chains(settings, 'balanced').values():
+        for name, model in chain:
+            plain = model.model_copy(update={'include_response_headers': True})
+            whole = await plain.ainvoke(QUESTION, max_tokens=512)
+            said = Decimal(whole.response_metadata['headers']['x-litellm-response-cost'])
+            used = whole.usage_metadata
+            ours = prices.cost(name, normalise(used))
+            streamed = None
+            async for chunk in model.astream(QUESTION, max_tokens=512):
+                streamed = chunk if streamed is None else streamed + chunk
+            s = streamed.usage_metadata or {}
+            checks = {
+                'priced the same as the gateway prices it': abs(ours - said) < Decimal('0.00000001'),
+                'input + output = total (nothing billed is left out)':
+                    used['input_tokens'] + used['output_tokens'] == used['total_tokens'],
+                'a streamed answer reports usage too': bool(s) and s['input_tokens'] == used['input_tokens']
+                    and s['input_tokens'] + s['output_tokens'] == s['total_tokens'],
+            }
+            thinking = (used.get('output_token_details') or {}).get('reasoning', 0)
+            print(f"{name}: in {used['input_tokens']} out {used['output_tokens']} (thinking {thinking}) "
+                  f"ours ${ours} gateway ${said}")
+            for what, ok in checks.items():
+                failed |= not ok
+                print(('ok    ' if ok else 'FAIL  ') + what)
+    sys.exit(1 if failed else 0)
+
+asyncio.run(main())
+"""
+
+
+def model_check() -> None:
+    """Live, and it costs a fraction of a cent: every model of the chain is called once plain and once
+    streamed through the gateway, and its reported usage, priced with agents/prices.yaml, must equal what
+    the gateway itself says the call cost. Run after changing a model, a price or the gateway image."""
+    done = subprocess.run(
+        ["docker", "compose", "exec", "-T", "agent-api", "python", "-c", MODEL_CHECK], cwd=ROOT
+    )
+    leaked = sh("docker", "exec", "platform-aiagent", "env", quiet=True)
+    safe = "GEMINI" not in leaked and "ANTHROPIC" not in leaked and "OPENAI_API" not in leaked
+    print(("ok    " if safe else "FAIL  ") + "the agent container holds no provider key")
+    sys.exit(done.returncode or (0 if safe else 1))
+
+
 if __name__ == "__main__":
     commands = {
         f.__name__.replace("_", "-"): f
-        for f in (doctor, db_role, up, down, logs, test, check, smoke, failover, openapi)
+        for f in (doctor, db_role, up, down, logs, test, check, smoke, failover, model_check, openapi)
     }
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit("usage: uv run tasks.py <" + " | ".join(commands) + ">")

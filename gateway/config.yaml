@@ -1,0 +1,26 @@
+# The model gateway (ADR-0012): the only container that holds a provider key. It translates and forwards,
+# nothing else: no retries, no fallbacks, no budgets. The agent makes and meters every attempt itself.
+# A model listed here must also have a price in agents/prices.yaml, or the agent will not call it.
+model_list:
+  - model_name: gemini-3.5-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+  - model_name: gemini-3.1-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+
+litellm_settings:
+  num_retries: 0
+  request_timeout: 120
+  turn_off_message_logging: true
+
+router_settings:
+  num_retries: 0
+
+general_settings:
+  # ponytail: one key for the one caller, and no database. Per-caller keys and the proxy's spend log
+  # (for reconciliation) need its database `litellm`, which platform-db and platform-infra own (ADR-0004).
+  master_key: os.environ/LITELLM_MASTER_KEY
+  always_include_stream_usage: true

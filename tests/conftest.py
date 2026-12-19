@@ -22,9 +22,10 @@ from agent_platform.settings import Settings
 ISSUER = "https://auth.test/realms/t"
 AUDIENCE = "agent-test"
 
-# Local values for the integration tests; the environment wins
+# Local values for the integration tests; the environment wins. Only what tests need: a provider or gateway
+# key in .env never reaches a test, so tests always run on the mock model
 for _line in Path(".env").read_text().splitlines() if Path(".env").exists() else []:
-    if "=" in _line and not _line.startswith("#"):
+    if _line.startswith(("AGENT_DB_PASSWORD=", "TEST_")):
         os.environ.setdefault(*_line.split("=", 1))
 
 # psycopg's async mode cannot use Windows' default event loop

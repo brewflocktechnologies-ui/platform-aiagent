@@ -33,7 +33,7 @@ The brief asks for LiteLLM to be evaluated as a model gateway and forbids any co
 
    Several deployments of the same model at the same price may be load-balanced by the proxy; that changes neither price nor model.
 6. **Client:** stock LangChain chat models pointed at the proxy: `ChatAnthropic` on the Anthropic route for Anthropic models, `ChatOpenAI` on the OpenAI route for others. Each profile names its route. The graph sees only `BaseChatModel` and normalised usage.
-7. **First real provider: Anthropic.** A deterministic `MockChatModel` in the agent serves tests and the `core` profile without any key or gateway.
+7. **First real provider: Google Gemini** (owner decision of 2026-12-19; the first draft said Anthropic). A deterministic `MockChatModel` in the agent serves tests and the `core` profile without any key or gateway.
 8. Fallback metadata (original model, model that answered, reason, attempt number) is known to the agent, because the agent made each attempt, and is recorded on each invocation row.
 9. The proxy's database is `litellm` on the platform Postgres server (ADR-0004).
 
@@ -51,3 +51,11 @@ The brief asks for LiteLLM to be evaluated as a model gateway and forbids any co
 - A component with a poor recent security record holds every provider key. Network isolation and patch speed are the mitigations; the residual risk is in the risk register.
 - Swapping the gateway is a change of base URL and key.
 - Langfuse's own evaluators would be a second model caller; they stay off in v1 (ADR-0018). If enabled, they get their own gateway key.
+
+## As built (Phase 2, 2026-12-19)
+
+- Service `model-gateway` in `compose.yaml`, profile `models`: LiteLLM 1.108.33 (LTS) pinned by digest, non-root, read-only file system, no published port, no gateway route, on a network it shares only with the agent. Configuration in `gateway/config.yaml`: retries zero, message logging off.
+- Models: `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite` (`agents/models.yaml`), through `ChatOpenAI` on the proxy's OpenAI route. Prices in `agents/prices.yaml` were read from Google's price page and equal the proxy's own price map.
+- The agent container holds the gateway key and no provider key; `uv run tasks.py model-check` checks that, and that each model's usage priced by us equals the cost the proxy reports for the same call.
+- **Differences from the decision:** the proxy has no database yet, so there is one key (its master key) and no spend log to reconcile against; conditions "patched within days" and the readiness probe on `/health/readiness` are not automated (the health check uses `/health/liveliness`). The image was not scanned clean: see the test report.
+- Without `MODEL_GATEWAY_URL` the mock model answers; tests never read a provider or gateway key.

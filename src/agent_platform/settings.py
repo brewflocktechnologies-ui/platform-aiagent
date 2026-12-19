@@ -35,6 +35,10 @@ class Settings(BaseSettings):
 
     # Hard limits in US dollars per UTC day (ADR-0013). Per-tenant overrides arrive with the admin API
     prices: str = "agents/prices.yaml"
+    # The model gateway. Unset: the mock model answers (tests, and a machine with no provider key)
+    model_gateway_url: str | None = None
+    model_gateway_key: SecretStr | None = None
+    models: str = "agents/models.yaml"
     user_daily_budget: Decimal = Decimal(5)
     tenant_daily_budget: Decimal = Decimal(50)
 

@@ -14,8 +14,8 @@ Each phase: delegate by module owner (component architecture §7), implement, re
 |---|---|---|---|
 | D1 | Platform member or standalone (ADR-0002) | **Decided 2026-12-19: platform member** | Phase 1 Compose, schema, auth |
 | D2 | This agent replaces `AI\standalone-agent` and `AI\platform-synkora` as the platform's agent | Yes | Scope of reuse |
-| D3 | Hardware for RAGFlow and Langfuse: about 16 GB each, 32 GB together | One heavy profile at a time | Phases 3, 5, 6 |
-| D4 | Model provider key and data terms | Mock model only | Live evaluation, real cost figures |
+| D3 | Hardware for RAGFlow and Langfuse: about 16 GB each, 32 GB together | **Decided 2026-12-19: Langfuse Cloud (Hobby plan) instead of a local Langfuse; RAGFlow runs locally** | Phases 3, 5, 6 |
+| D4 | Model provider key and data terms | Mock model only. **Decided 2026-12-19: Google Gemini; key awaited in `.env`** | Live evaluation, real cost figures |
 | D5 | Plane work item for this work (branch `story/<KEY>`, commits, pull requests) | None created; this folder is not yet a git repository | First commit |
 
 ## Phases

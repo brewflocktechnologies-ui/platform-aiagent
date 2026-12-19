@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from agent_platform.api import errors, routes
 from agent_platform.api.auth import TokenVerifier
 from agent_platform.cost import load_prices
-from agent_platform.models.mock import MockChatModel
+from agent_platform.models.catalogue import chains
 from agent_platform.models.router import Router
 from agent_platform.observability.logging import bind_request, configure, log
 from agent_platform.persistence import checkpoints
@@ -49,9 +49,8 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         saved = checkpoints.create_pool(settings, settings.max_active_runs)
         await saved.open(wait=False)
         spec = load_spec(settings.agent_spec)
-        # ponytail: the mock model answers every profile until a provider key exists (owner decision D4);
-        # real models are added to these chains behind the gateway (ADR-0012)
-        router = Router({spec.profile: [("mock", MockChatModel())]})
+        router = Router(chains(settings, spec.profile))
+        log.info("models", **{name: [m for m, _ in chain] for name, chain in router.profiles.items()})
         lease = settings.run_lease_seconds
         budgets = {"USER": settings.user_daily_budget, "TENANT": settings.tenant_daily_budget}
         app.state.runs = Runs(

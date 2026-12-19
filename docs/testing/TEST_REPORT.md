@@ -157,3 +157,21 @@ New tests:
 | A live run longer than its lease is never taken over | `test_a_run_longer_than_its_lease_keeps_it_while_its_executor_lives` |
 
 This closes items 7 and 8 of the review table above. Not verified: the failover check always killed the first container (the one that received the request); a kill of the database connection only; load. The new tests were not mutation-checked.
+
+## Phase 2, first real model, 2026-12-19
+
+Gemini through the LiteLLM gateway. Run on the final build.
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates | `uv run tasks.py check` | Exit 0 |
+| Tests (mock model; no key reaches them) | `uv run tasks.py test -rs` | **117 passed, 0 skipped, 0 failed** (68 unit, 49 integration) |
+| Usage and price contract, live | `uv run tasks.py model-check` | 7 of 7 ok: for `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`, our price of the reported usage equals the gateway's `x-litellm-response-cost`; input + output = total; a streamed call reports the same input tokens; the agent container holds no provider key |
+| Live check through the gateway, real model | `uv run tasks.py smoke` | 6 of 6 ok |
+| Image scan, agent | Trivy, `HIGH,CRITICAL`, fixable | 0 findings |
+| Image scan, gateway (LiteLLM 1.108.33) | same | **0 critical, 4 high**, not fixed: the image is the vendor's |
+| Memory | `docker stats` | gateway 632 MiB of 1 GiB; agent 129 MiB of 512 MiB |
+
+Observed by hand, once each, on `gemini-3.5-flash-lite`: a plain question answered; "what time is it" answered through the `clock_now` tool and a second model call; a card number and a password in the question were removed before the model saw them; an answer with a link and an image to an unlisted host lost both. Every call had a settled reservation and an `OK` invocation row with tokens and cost, and the run, user and tenant balances summed to the same amount.
+
+Not verified: cache-read and thinking tokens (zero in every checked call); a provider error, rate limit or timeout from the real provider (the router's handling is tested on the mock only); fallback to the second model live; the gateway under load; answer quality.

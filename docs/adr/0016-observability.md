@@ -22,7 +22,7 @@ Langfuse self-hosted is v4 (seven services; vendor minimum 4 cores, 16 GiB, 100 
 
 | Option | Why not |
 |---|---|
-| Langfuse Cloud | Customer data leaves the server; an owner decision. It would remove 16 GiB from the footprint |
+| Langfuse Cloud | Customer data leaves the server; an owner decision. It would remove 16 GiB from the footprint. **Chosen by the owner on 2026-12-19 (Hobby plan)** for now: traces carry ids, timings, token counts and cost; message content is not sent unless the owner decides otherwise |
 | Own Prometheus and Grafana in this repository | Duplicates the platform stack (ADR-0002) |
 | `/metrics` scrape endpoint | A second metrics SDK and an endpoint to protect |
 

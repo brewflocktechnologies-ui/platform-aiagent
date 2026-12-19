@@ -33,6 +33,13 @@ services:
       # ponytail: the realm has no audience for this API yet, so it accepts the tokens platform-bff obtains
       # (audience platform-core). Change to the agent's own audience once platform-infra adds it to the realm.
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:-platform-core}
+      # Empty: the mock model answers. The agent gets the gateway's key and never a provider's (ADR-0012)
+      MODEL_GATEWAY_URL: ${MODEL_GATEWAY_URL:-}
+      MODEL_GATEWAY_KEY: ${LITELLM_MASTER_KEY:-}
+    depends_on:
+      model-gateway:
+        condition: service_healthy
+        required: false
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
       interval: 10s
@@ -42,6 +49,7 @@ services:
     networks:
       - platform-local
       - platform-db-net
+      - models
     labels:
       - traefik.enable=true
       - traefik.docker.network=platform-local
@@ -53,7 +61,39 @@ services:
       - traefik.http.services.platform-aiagent.loadbalancer.healthcheck.path=/readyz
       - traefik.http.services.platform-aiagent.loadbalancer.healthcheck.interval=10s
 
+  # The only container with a provider key. No gateway route, no published port, and on no network but
+  # the one it shares with the agent. Pinned by digest: LiteLLM 1.108.33, the LTS line (ADR-0012).
+  model-gateway:
+    profiles: [models]
+    image: ghcr.io/berriai/litellm@sha256:3cb4df70b7ef8029c6b8cbf7421b11b96e4eee9636bb8e49bdf47f4737eef35c
+    container_name: platform-aiagent-gateway
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    user: "65532:65532"
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: ${MODEL_GATEWAY_MEM_LIMIT:-1g}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+      LITELLM_MODE: PRODUCTION
+      DISABLE_ADMIN_UI: "True"
+      NO_DOCS: "True"
+    volumes:
+      - ./gateway/config.yaml:/app/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      - models
+
 networks:
+  models:
   platform-local:
     external: true
     name: platform-local
