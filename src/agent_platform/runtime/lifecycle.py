@@ -28,6 +28,8 @@ class Outcome:
     text: str = ""
     reason: str | None = None
     sources: list[Any] = field(default_factory=list)
+    # False for a run that answers nobody (a close run): it ends without a message
+    message: bool = True
 
 
 class Segment:
@@ -222,9 +224,16 @@ class Runs:
                 await runs.end_cancelled(conn, mine.tenant_id, mine.conversation_id, mine.run_id, spent_ms)
             elif outcome.kind == "paused":
                 await runs.pause(conn, mine, spent_ms)
+            elif outcome.kind == "completed" and not outcome.message:
+                await emit(conn, "run.completed", {})
+                await runs.finish(conn, mine, "COMPLETED", None, spent_ms)
             elif outcome.kind == "completed":
                 message_id = await runs.answer(conn, mine, outcome.text, outcome.sources)
-                await emit(conn, "message.completed", {"message_id": str(message_id), "text": outcome.text})
+                await emit(
+                    conn,
+                    "message.completed",
+                    {"message_id": str(message_id), "text": outcome.text, "sources": outcome.sources},
+                )
                 await emit(conn, "run.completed", {})
                 await runs.finish(conn, mine, "COMPLETED", None, spent_ms)
             elif outcome.kind == "cancelled":

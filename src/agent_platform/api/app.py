@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from agent_platform.api import errors, routes
 from agent_platform.api.auth import TokenVerifier
 from agent_platform.cost import load_prices
+from agent_platform.knowledge.ragflow import RagflowKnowledge
 from agent_platform.models.catalogue import chains
 from agent_platform.models.router import Router
 from agent_platform.observability import tracing
@@ -54,18 +55,25 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         await pool.open(wait=False)
         app.state.pool = pool
         app.state.settings = settings
+        app.state.spec = spec = load_spec(settings.agent_spec)
         app.state.verifier = verifier or TokenVerifier(settings)
         saved = checkpoints.create_pool(settings, settings.max_active_runs)
         await saved.open(wait=False)
-        spec = load_spec(settings.agent_spec)
         router = Router(chains(settings, spec.profiles))
         log.info("models", **{name: [m for m, _ in chain] for name, chain in router.profiles.items()})
         lease = settings.run_lease_seconds
         budgets = {"USER": settings.user_daily_budget, "TENANT": settings.tenant_daily_budget}
+        key = settings.ragflow_api_key
+        knowledge = (
+            RagflowKnowledge(settings.ragflow_url, key.get_secret_value())
+            if settings.ragflow_url and key
+            else None
+        )
+        log.info("knowledge", configured=knowledge is not None)
         app.state.runs = Runs(
             pool,
             f"{socket.gethostname()}-{uuid4().hex[:8]}",
-            Agent(pool, saved, spec, router, NATIVE, load_prices(settings.prices), budgets),
+            Agent(pool, saved, spec, router, NATIVE, load_prices(settings.prices), budgets, knowledge),
             lease=lease,
             heartbeat=lease / 3,
             max_active=settings.max_active_runs,
@@ -81,6 +89,8 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         if listening:
             listening.cancel()
         await saved.close()
+        if knowledge:
+            await knowledge.close()
         tracing.shutdown()
         await pool.close()
 

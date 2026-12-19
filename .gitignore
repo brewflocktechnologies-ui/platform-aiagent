@@ -7,3 +7,5 @@ __pycache__/
 .ruff_cache/
 .import_linter_cache/
 dist/
+knowledge/ragflow/secrets.env
+!knowledge/ragflow/upstream/.env

@@ -21,7 +21,8 @@ class Tool:
     name: str
     description: str
     arguments: type[BaseModel]
-    run: Callable[[Any], Awaitable[str]]
+    # Returns text, or a list of knowledge passages, which the graph numbers and fences
+    run: Callable[[Any], Awaitable[Any]]
     approval: Literal["NONE", "USER_CONFIRM", "STAFF_APPROVAL"] = "NONE"
     timeout: float = 10
 

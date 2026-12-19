@@ -7,15 +7,20 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.types import Command
 
-from agent_platform.cost import Prices
-from agent_platform.models.router import Router
+from agent_platform.cost import Prices, Unpriced
+from agent_platform.knowledge import Knowledge
+from agent_platform.models.metering import Meter
+from agent_platform.models.router import ModelUnavailable, Router
 from agent_platform.observability import tracing
-from agent_platform.persistence import conversations, runs
+from agent_platform.persistence import conversations, memory, runs
+from agent_platform.persistence import knowledge as sources
 from agent_platform.persistence.checkpoints import checkpointer
-from agent_platform.persistence.db import Pool
-from agent_platform.runtime import prompts
+from agent_platform.persistence.db import Pool, tenant_transaction
+from agent_platform.persistence.ledger import BudgetExceeded
+from agent_platform.runtime import prompts, retrieval
 from agent_platform.runtime.graph import Cancelled, Deps, State, build
 from agent_platform.runtime.lifecycle import Outcome, Segment
+from agent_platform.safety import SECRETS
 from agent_platform.spec import AgentSpec
 from agent_platform.tools.registry import Tool
 
@@ -30,6 +35,7 @@ class Agent:
         tools: dict[str, Tool],
         prices: Prices,
         budgets: dict[str, Decimal],
+        knowledge: Knowledge | None = None,
     ) -> None:
         self._pool, self._checkpoints, self._spec, self._router, self._tools = (
             pool,
@@ -38,7 +44,7 @@ class Agent:
             router,
             tools,
         )
-        self._prices, self._budgets = prices, budgets
+        self._prices, self._budgets, self._knowledge = prices, budgets, knowledge
 
     async def __call__(self, segment: Segment) -> Outcome:
         mine = segment.claim
@@ -50,11 +56,57 @@ class Agent:
             tenant_id=mine.tenant_id,
             attempt=mine.epoch,
         ):
-            return await self._segment(segment)
+            return await (self._close(segment) if mine.kind == "CLOSE" else self._segment(segment))
+
+    async def _close(self, segment: Segment) -> Outcome:
+        """The run of a closed conversation: one metered call of the cheapest model writes its episode.
+        It runs again from its start after a crash, and then replaces what the first attempt stored."""
+        mine, spec = segment.claim, self._spec
+        async with segment.write() as conn:
+            await runs.pin(
+                conn, mine, {"spec": spec.pinned, "prices": self._prices.version, "prompts": prompts.VERSION}
+            )
+            turns = await conversations.history(conn, mine.tenant_id, mine.conversation_id, 40)
+        clean = [(role, SECRETS.sub("[removed]", text)[:1500]) for role, text in turns]
+        limits = self._budgets | {"RUN": spec.limits.max_run_cost}
+        meter = Meter(segment.write, mine, "close", 0, self._prices, limits)
+
+        async def unseen(_text: str) -> None:
+            return None
+
+        try:
+            note, _ = await self._router.stream(
+                spec.triage_profile, prompts.episode(clean), [], 300, unseen, meter
+            )
+        except BudgetExceeded as refused:
+            return Outcome("failed", reason=f"budget: {refused.scope.lower()}")
+        except ModelUnavailable, Unpriced:
+            return Outcome("failed", reason="model unavailable")
+        summary = SECRETS.sub("[removed]", " ".join(note.text.split()))[:1200]
+        if summary:
+            async with segment.write() as conn:
+                await memory.store_episode(
+                    conn,
+                    mine.tenant_id,
+                    mine.user_id,
+                    mine.conversation_id,
+                    summary,
+                    spec.memory.episode_days,
+                )
+        return Outcome("completed", message=False)
 
     async def _segment(self, segment: Segment) -> Outcome:
         mine = segment.claim
-        deps = Deps(self._spec, self._router, self._tools, segment, self._pool, self._prices, self._budgets)
+        tools = self._tools
+        if self._knowledge is not None and retrieval.NAME in self._spec.tools:
+            async with tenant_transaction(self._pool, mine.tenant_id) as conn:
+                # ponytail: every caller today is one of the tenant's own people, who read both audiences.
+                # A customer-facing caller (the chat widget) gets ("customer",) when it exists
+                datasets = await sources.datasets(conn, mine.tenant_id, ("customer", "staff"))
+            if datasets:  # a tenant without knowledge is not offered the tool
+                tool = retrieval.search_tool(self._knowledge, set(datasets), self._spec.retrieval)
+                tools = tools | {tool.name: tool}
+        deps = Deps(self._spec, self._router, tools, segment, self._pool, self._prices, self._budgets)
         async with checkpointer(self._checkpoints, mine.tenant_id, mine) as saver:
             graph = build(deps).compile(checkpointer=saver)
             config: Any = {"configurable": {"thread_id": str(mine.run_id)}}
@@ -79,7 +131,12 @@ class Agent:
             return Outcome("paused")
         if state.get("outcome") == "failed":
             return Outcome("failed", reason=state.get("reason"))
-        return Outcome("completed", text=state.get("answer", ""), reason=state.get("reason"))
+        return Outcome(
+            "completed",
+            text=state.get("answer", ""),
+            reason=state.get("reason"),
+            sources=state.get("sources", []),
+        )
 
     async def _first_input(self, segment: Segment) -> State:
         mine = segment.claim

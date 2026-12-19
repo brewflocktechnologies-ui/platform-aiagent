@@ -16,6 +16,7 @@ dependencies = [
     "pyyaml>=6.0.5",
     "langchain-openai>=1.8.11",
     "langfuse>=5.3.0",
+    "httpx>=0.28",
 ]
 
 [dependency-groups]
@@ -67,7 +68,7 @@ type = "layers"
 layers = [
     "agent_platform.api",
     "agent_platform.runtime",
-    "agent_platform.models | agent_platform.tools",
+    "agent_platform.models | agent_platform.tools | agent_platform.knowledge",
     "agent_platform.persistence",
     "agent_platform.observability | agent_platform.settings | agent_platform.spec | agent_platform.cost | agent_platform.safety",
 ]
@@ -87,6 +88,13 @@ source_modules = [
     "agent_platform.settings",
 ]
 forbidden_modules = ["psycopg", "psycopg_pool"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "The agent knows the knowledge port, never the appliance behind it"
+type = "forbidden"
+source_modules = ["agent_platform.runtime", "agent_platform.tools", "agent_platform.models"]
+forbidden_modules = ["agent_platform.knowledge.ragflow", "httpx"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

@@ -3,7 +3,10 @@
 Its rules are few and fixed, so a test can say exactly what it will answer:
 - after a tool result, it reports the result;
 - asked for the time, and given the tool `clock_now`, it calls that tool;
+- told to "look up …", and given the tool `knowledge_search`, it searches for the rest of the message, and
+  cites passage 1 when it is given one;
 - otherwise it answers "Mock answer to: <the message>";
+- asked for a memory note of a conversation, it says how many messages it was given and quotes the first;
 - asked to sort a task (the service's own triage prompt), it answers the JSON asked for;
 - a message that contains "slowly" is answered at two words a second, so that a run can be caught mid-answer.
 """
@@ -47,8 +50,27 @@ class MockChatModel(BaseChatModel):
             summary = f"Summary of {len(older.splitlines())} earlier messages." if "<earlier" in asked else ""
             category = "simple" if len(request) <= 3 else "standard"
             text = json.dumps({"category": category, "summary": summary})
+        elif "You write a memory note" in str(messages[0].content):
+            said = str(last.content).split("<conversation>")[-1].split("</conversation>")[0].strip()
+            text = f"Memory note of {len(said.splitlines())} messages: {said.splitlines()[0][:80]}"
         elif isinstance(last, ToolMessage):
-            text = f"The tool says: {last.content}"
+            text = f"The tool says: {last.content}" + (
+                " [1]" if '<passage n="1"' in str(last.content) else ""
+            )
+        elif (
+            isinstance(last, HumanMessage)
+            and str(last.content).lower().startswith("look up")
+            and any(t.get("function", {}).get("name") == "knowledge_search" for t in tools)
+        ):
+            text = ""
+            calls = [
+                {
+                    "name": "knowledge_search",
+                    "args": {"query": str(last.content)[7:].strip()[:300]},
+                    "id": f"call-{len(messages)}",
+                    "type": "tool_call",
+                }
+            ]
         elif (
             isinstance(last, HumanMessage)
             and _TIME.search(str(last.content))
@@ -88,7 +110,7 @@ class MockChatModel(BaseChatModel):
                     tool_call_chunks=[
                         {
                             "name": c["name"],
-                            "args": "{}",
+                            "args": json.dumps(c["args"]),
                             "id": c["id"],
                             "index": n,
                             "type": "tool_call_chunk",

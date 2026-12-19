@@ -41,6 +41,9 @@ services:
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-}
       TRACE_CONTENT: ${TRACE_CONTENT:-false}
+      # The knowledge appliance (knowledge/ragflow, its own Compose project); empty: no knowledge tool
+      RAGFLOW_URL: ${RAGFLOW_URL:-}
+      RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
     depends_on:
       model-gateway:
         condition: service_healthy

@@ -2,7 +2,7 @@
 
 The AI agent service of the support platform: one logical agent (LangGraph, from Phase 2) behind a FastAPI API, with a small static console. The platform root `CLAUDE.md` applies here as well; this file adds what is specific.
 
-State and next steps: `docs/PROJECT_STATUS.md`. Decisions: `docs/adr/`. The build brief is `research.txt`; the plan is `docs/IMPLEMENTATION_ROADMAP.md`. **Today: Phase 1 and most of Phase 2.** The agent runs end to end (graph, checkpoints, run lifecycle, event stream, budget ledger), on Gemini through the model gateway when `.env` has a provider key and on the mock model otherwise (always in tests). Traces go to Langfuse (local, profile `observability`, or cloud) when its keys are set. No knowledge, no writing tools yet.
+State and next steps: `docs/PROJECT_STATUS.md`. Decisions: `docs/adr/`. The build brief is `research.txt`; the plan is `docs/IMPLEMENTATION_ROADMAP.md`. **Today: Phase 1 and most of Phase 2.** The agent runs end to end (graph, checkpoints, run lifecycle, event stream, budget ledger), on Gemini through the model gateway when `.env` has a provider key and on the mock model otherwise (always in tests). Traces go to Langfuse (local, profile `observability`, or cloud) when its keys are set. Knowledge: RAGFlow as a private appliance (`knowledge/ragflow`), searched by the tool `knowledge_search`, answers with numbered sources. Memory: an episode per closed conversation and facts per person, read back as fenced data. No writing tools yet.
 
 ## Commands
 
@@ -16,6 +16,11 @@ uv run tasks.py up           # build and start: http://agent.platform.localhost
 uv run tasks.py smoke        # live check through the gateway, with a real Keycloak token
 uv run tasks.py model-check   # live, costs a fraction of a cent: usage and price of every model against the gateway
 uv run tasks.py trace-check   # live: a run's trace in Langfuse against its ledger rows
+uv run tasks.py knowledge-up  # start RAGFlow (2.5 GB) and set it up; knowledge-down stops it
+uv run tasks.py knowledge-ingest <tenant-id> customer <file>...   # add documents to a tenant's knowledge
+uv run tasks.py knowledge-eval    # live: retrieval on evals/knowledge, and what the evidence floor lets through
+uv run tasks.py knowledge-check   # live, about two minutes: sources, tenant separation, RAGFlow stopped
+uv run tasks.py memory-check      # live, about a minute: a closed conversation is remembered, then forgotten
 uv run tasks.py failover     # two instances; kills the one executing a run and checks the other finishes it (about a minute)
 uv run tasks.py test         # all tests (stops the running service meanwhile); pytest arguments may follow
 uv run tasks.py openapi      # rewrite docs/api/openapi.json after an intended API change
@@ -36,6 +41,8 @@ Integration tests (`tests/integration`, marker `integration`) need the platform 
 - **A graph node runs again from its start** after a crash or an approval: give the same result the second time. Tool results come from `execute_tools` only; the single `interrupt()` is in `await_approval`.
 - **Every model attempt goes through the router with a meter**: held before, settled after (`persistence.ledger`). Money is `Decimal`. A model without a price in `agents/prices.yaml` is not called.
 - **Checkpoints** use their own pool (`persistence.checkpoints`), one connection per executing run with the tenant set for the session; never call the library's `setup()`.
+- **Knowledge** (ADR-0008): code depends on the port `knowledge.Knowledge`, never on `knowledge.ragflow` (import rule). The datasets of a search come from `agent.knowledge_source` for the run's tenant, never from a request or from model output. `knowledge/ragflow/upstream/` is the vendor's files unchanged: change `compose.override.yaml`, not them.
+- **Memory** (ADR-0015): `persistence.memory` stores and reads, never calls a model, and every function names tenant and person. What is remembered reaches the model inside the `<memory>` fence only. A fact is written by the confirmed tool only (Phase 4), never as a side effect of an answer.
 - **Tool names** use letters, digits and underscores (`clock_now`), which is what providers accept.
 - **Errors** are `ApiError(status, code, title)`: RFC 9457 with a stable `code`. Nothing internal in a response.
 - **Logs** are JSON with the request id; never a token, a password, a body or message content.

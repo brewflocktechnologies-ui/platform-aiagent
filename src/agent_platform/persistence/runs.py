@@ -50,6 +50,8 @@ class Claim:
     # True when the run was already executing when it was claimed: whatever its last step had streamed
     # is streamed again
     interrupted: bool = False
+    # TURN answers a message; CLOSE writes the episode of a conversation that was closed
+    kind: str = "TURN"
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,48 @@ async def start(conn: Conn, who: Principal, conversation_id: UUID, text: str, te
     return run["id"]  # type: ignore[no-any-return]
 
 
+async def close(
+    conn: Conn, who: Principal, conversation_id: UUID, remember: bool
+) -> tuple[UUID | None] | None:
+    """Closes the caller's own conversation: no further message is taken. With `remember`, and something
+    to remember, queues the run that writes its episode. None: not theirs. (None,): closed, nothing queued."""
+    owned = await _one(
+        conn,
+        "SELECT status FROM agent.conversation WHERE tenant_id = %s AND id = %s AND user_id = %s FOR UPDATE",
+        (who.tenant_id, conversation_id, who.user_id),
+    )
+    if owned is None:
+        return None
+    if owned["status"] == "CLOSED":
+        return (None,)
+    counts = await _one(
+        conn,
+        "SELECT (SELECT count(*) FROM agent.run WHERE tenant_id = %s AND conversation_id = %s AND status IN "
+        "('QUEUED', 'RUNNING', 'WAITING_APPROVAL', 'RESUMING')) AS active, (SELECT count(*) FROM "
+        "agent.message WHERE tenant_id = %s AND conversation_id = %s) AS messages",
+        (who.tenant_id, conversation_id, who.tenant_id, conversation_id),
+    )
+    assert counts is not None  # noqa: S101
+    if counts["active"]:
+        raise ConversationBusy
+    await conn.execute(
+        "UPDATE agent.conversation SET status = 'CLOSED', updated_at = now(), updated_by = %s "
+        "WHERE tenant_id = %s AND id = %s",
+        (str(who.user_id), who.tenant_id, conversation_id),
+    )
+    if not remember or counts["messages"] < 2:
+        return (None,)
+    run = await _one(
+        conn,
+        "INSERT INTO agent.run (tenant_id, conversation_id, user_id, kind) VALUES (%s, %s, %s, 'CLOSE') "
+        "RETURNING id",
+        (who.tenant_id, conversation_id, who.user_id),
+    )
+    assert run is not None  # noqa: S101
+    await _set_work(conn, who.tenant_id, "RECOVER", run["id"])
+    return (run["id"],)
+
+
 # --- one executor per run ---------------------------------------------------------------------------------
 
 
@@ -138,7 +182,7 @@ async def claim(conn: Conn, tenant_id: UUID, run_id: UUID, instance: str, lease:
         "FROM (SELECT id, status AS was FROM agent.run WHERE tenant_id = %s AND id = %s FOR UPDATE) old "
         "WHERE r.id = old.id AND r.status IN ('QUEUED', 'RUNNING', 'RESUMING') "
         "AND (r.owner_instance IS NULL OR r.lease_expires_at < now()) "
-        "RETURNING r.conversation_id, r.user_id, r.epoch, r.counters, old.was",
+        "RETURNING r.conversation_id, r.user_id, r.epoch, r.counters, r.kind, old.was",
         (instance, lease, tenant_id, run_id),
     )
     if row is None:
@@ -152,6 +196,7 @@ async def claim(conn: Conn, tenant_id: UUID, run_id: UUID, instance: str, lease:
         row["epoch"],
         recoveries=int(row["counters"].get("recoveries", 0)),
         interrupted=row["was"] == "RUNNING",
+        kind=row["kind"],
     )
 
 

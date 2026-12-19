@@ -10,6 +10,11 @@ model_list:
     litellm_params:
       model: gemini/gemini-3.1-flash-lite
       api_key: os.environ/GEMINI_API_KEY
+  # Used by RAGFlow, not by the agent (ADR-0008): what it embeds documents and questions with
+  - model_name: gemini-embedding-001
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GEMINI_API_KEY
 
 litellm_settings:
   num_retries: 0

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, PlainSerializer, model_validator
 from agent_platform.api.auth import Caller, Identity, caller, identity
 from agent_platform.api.errors import ApiError
 from agent_platform.observability.logging import log
-from agent_platform.persistence import conversations, ledger, runs
+from agent_platform.persistence import conversations, ledger, memory, runs
 from agent_platform.persistence.conversations import Conversation, Message
 from agent_platform.persistence.db import (
     Conn,
@@ -130,6 +130,77 @@ async def list_messages(
     if found is None:
         raise NOT_FOUND
     return found
+
+
+class Closed(BaseModel):
+    status: str
+    # The run that writes what is remembered of the conversation, when there is one
+    run_id: UUID | None
+
+
+@api.post("/conversations/{conversation_id}/close")
+async def close_conversation(
+    conversation_id: UUID, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> Closed:
+    """Ends a conversation: it takes no further message. Closing a closed one changes nothing."""
+    remember = request.app.state.spec.memory.episodes
+    try:
+        async with inside_tenant(request, who, "agent.use") as (conn, principal):
+            closed = await runs.close(conn, principal, conversation_id, remember)
+    except runs.ConversationBusy:
+        raise ApiError(409, "CONVERSATION_BUSY", "The previous message is still being answered") from None
+    if closed is None:
+        raise NOT_FOUND
+    if closed[0] is not None:
+        await request.app.state.runs.kick(principal.tenant_id, closed[0])
+    return Closed(status="CLOSED", run_id=closed[0])
+
+
+class Remembered(BaseModel):
+    facts: list[memory.Fact]
+    episodes: list[memory.Episode]
+
+
+@api.get("/memory")
+async def list_memory(request: Request, who: Annotated[Caller, Depends(caller)]) -> Remembered:
+    """Everything remembered about the caller in this tenant."""
+    async with inside_tenant(request, who, "agent.use") as (conn, p):
+        return Remembered(
+            facts=await memory.facts(conn, p.tenant_id, p.user_id),
+            episodes=await memory.episodes(conn, p.tenant_id, p.user_id),
+        )
+
+
+@api.delete("/memory", status_code=204)
+async def forget_me(request: Request, who: Annotated[Caller, Depends(caller)]) -> None:
+    async with inside_tenant(request, who, "agent.use") as (conn, p):
+        await memory.forget(conn, p.tenant_id, p.user_id)
+
+
+@api.delete("/memory/facts/{fact_id}", status_code=204)
+async def delete_fact(fact_id: UUID, request: Request, who: Annotated[Caller, Depends(caller)]) -> None:
+    """Erases the fact and every earlier value of it."""
+    async with inside_tenant(request, who, "agent.use") as (conn, p):
+        found = await memory.delete_fact(conn, p.tenant_id, p.user_id, fact_id)
+    if not found:
+        raise NOT_FOUND
+
+
+@api.delete("/memory/episodes/{episode_id}", status_code=204)
+async def delete_episode(episode_id: UUID, request: Request, who: Annotated[Caller, Depends(caller)]) -> None:
+    async with inside_tenant(request, who, "agent.use") as (conn, p):
+        found = await memory.delete_episode(conn, p.tenant_id, p.user_id, episode_id)
+    if not found:
+        raise NOT_FOUND
+
+
+@api.delete("/admin/users/{user_id}/memory", status_code=204)
+async def forget_user(user_id: UUID, request: Request, who: Annotated[Caller, Depends(caller)]) -> None:
+    """A tenant's administrator erases what is remembered about one of its people. The same answer
+    whether or not there was anything: it does not say who exists."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, p):
+        gone = await memory.forget(conn, p.tenant_id, user_id)
+    log.info("memory_erased", by=str(p.user_id), rows=gone)
 
 
 class RunStatus(BaseModel):

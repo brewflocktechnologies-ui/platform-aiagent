@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from agent_platform.cost import load_prices
+from agent_platform.knowledge import Knowledge
 from agent_platform.models.mock import MockChatModel
 from agent_platform.models.router import Router
 from agent_platform.persistence import checkpoints
@@ -32,6 +33,7 @@ CLEANUP = f"""
 DELETE FROM agent.pending_work WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.budget_balance WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.budget WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.knowledge_source WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.conversation WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM platform.tenant_membership WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM platform.external_identity WHERE issuer = '{ISSUER}';
@@ -121,10 +123,11 @@ BUDGETS = {"USER": Decimal(1000), "TENANT": Decimal(1000)}
 def wipe() -> None:
     """A sweep takes any due work of any test, so tests that sweep start with none."""
     admin(
-        f"DELETE FROM agent.pending_work WHERE tenant_id = '{A}'; "
-        f"DELETE FROM agent.conversation WHERE tenant_id = '{A}' AND title = 'lifecycle'; "
+        f"DELETE FROM agent.pending_work WHERE tenant_id IN ('{A}', '{B}'); "
+        f"DELETE FROM agent.conversation WHERE tenant_id IN ('{A}', '{B}') AND title = 'lifecycle'; "
         f"DELETE FROM agent.budget_balance WHERE tenant_id = '{A}'; "
-        f"DELETE FROM agent.budget WHERE tenant_id = '{A}'"
+        f"DELETE FROM agent.budget WHERE tenant_id = '{A}'; "
+        f"DELETE FROM agent.knowledge_source WHERE tenant_id IN ('{A}', '{B}')"
     )
 
 
@@ -145,9 +148,12 @@ def stack(settings: Any) -> Callable[[Work], Any]:
                     budgets: dict[str, Decimal] | None = None,
                     spec: AgentSpec | None = None,
                     router: Router | None = None,
+                    knowledge: Knowledge | None = None,
                 ) -> Agent:
                     router = router or Router({name: [("mock", MockChatModel())] for name in ROUTED.profiles})
-                    return Agent(pool, saved, spec or SPEC, router, tools, PRICES, budgets or BUDGETS)
+                    return Agent(
+                        pool, saved, spec or SPEC, router, tools, PRICES, budgets or BUDGETS, knowledge
+                    )
 
                 return await work(pool, saved, agent)
 

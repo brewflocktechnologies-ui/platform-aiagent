@@ -1,0 +1,28 @@
+# Questions for retrieval, each with the document that answers it. `document: null`: nothing in the
+# corpus answers it, and the right result is no passage above the evidence floor.
+- {q: "Can I get my money back on a yearly subscription?", document: refunds.md}
+- {q: "How long does a refund take to reach my card?", document: refunds.md}
+- {q: "Is a monthly plan refundable?", document: refunds.md}
+- {q: "Where do I find my old invoices?", document: billing.md}
+- {q: "What happens if my card is declined?", document: billing.md}
+- {q: "Can we pay by bank transfer?", document: billing.md}
+- {q: "How many seats does the Team plan have?", document: plans.md}
+- {q: "What does an additional agent seat cost?", document: plans.md}
+- {q: "When does a downgrade take effect?", document: plans.md}
+- {q: "Do you support Okta login?", document: sso.md}
+- {q: "How can an owner get in if SSO is broken?", document: sso.md}
+- {q: "How long do you keep conversations?", document: data-retention.md}
+- {q: "A customer wants their data erased. How long does it take?", document: data-retention.md}
+- {q: "In which country is our data stored?", document: data-retention.md}
+- {q: "How do I add the chat to my website?", document: widget.md}
+- {q: "How big is the widget script?", document: widget.md}
+- {q: "What are your support hours?", document: sla.md}
+- {q: "How fast do you reply to urgent Enterprise tickets?", document: sla.md}
+- {q: "How many API calls per minute are allowed?", document: api-limits.md}
+- {q: "What does a 429 response mean?", document: api-limits.md}
+- {q: "How do I bake sourdough bread?", document: null}
+- {q: "What is the capital of Australia?", document: null}
+- {q: "Do you have a mobile app for Android?", document: null}
+- {q: "Can I integrate with Salesforce?", document: null}
+- {q: "What is your office address?", document: null}
+- {q: "Do you offer a discount for non-profits?", document: null}

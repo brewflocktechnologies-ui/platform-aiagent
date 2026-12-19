@@ -1,0 +1,52 @@
+# RAGFlow as a private appliance (ADR-0008). `upstream/` holds the vendor's own Compose files at the pinned
+# tag, unchanged; this file is everything we change:
+#   - no port on the host (the vendor publishes 80, 443, 3306, 4222, 6379, 9000 and more; several are taken
+#     by the platform stack, and nothing of RAGFlow is meant to be reachable from outside);
+#   - passwords from secrets.env (git-ignored, written by `tasks.py knowledge-up`) instead of the vendor's
+#     published defaults;
+#   - memory: Elasticsearch gets a 1 GiB heap instead of half of an 8 GiB limit;
+#   - the API joins the agent's network `models`, where it finds the model gateway and the agent finds it.
+# Paths are relative to upstream/, the project directory.
+x-private: &private
+  ports: !reset []
+  env_file:
+    - .env
+    - ../secrets.env
+
+services:
+  ragflow-cpu:
+    <<: *private
+    image: infiniflow/ragflow:v1.1.0@sha256:e469f9b718d006ca22c92cb8dc6e030a60ca59896411c697797c8d09ffd80b47
+    container_name: platform-aiagent-ragflow
+    mem_limit: 2g
+    volumes:
+      - ragflow_logs:/ragflow/logs
+    networks:
+      ragflow:
+      models:
+        aliases: [ragflow]
+  es01:
+    <<: *private
+    mem_limit: 2g
+    environment:
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+  mysql:
+    <<: *private
+    mem_limit: 2g
+  minio:
+    <<: *private
+    mem_limit: 512m
+  kvrocks:
+    <<: *private
+    mem_limit: 512m
+  nats:
+    <<: *private
+    mem_limit: 256m
+
+volumes:
+  ragflow_logs:
+
+networks:
+  models:
+    external: true
+    name: platform-aiagent_models

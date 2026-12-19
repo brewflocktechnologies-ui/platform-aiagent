@@ -27,6 +27,26 @@ class Route(BaseModel):
     when: str
 
 
+class Retrieval(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    top_k: int = Field(default=5, gt=0, le=20)
+    # The evidence floor: a passage scoring lower is not evidence, and is not shown to the model
+    min_score: float = Field(default=0.78, ge=0, le=1)
+
+
+class Memory(BaseModel):
+    """What is remembered about a person across conversations, and how much of it an answer is given."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Write a summary of a conversation when it is closed
+    episodes: bool = False
+    episode_days: int = Field(default=365, gt=0)
+    recall_episodes: int = Field(default=3, ge=0, le=10)
+    recall_facts: int = Field(default=20, ge=0, le=50)
+
+
 class AgentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -40,6 +60,9 @@ class AgentSpec(BaseModel):
     # sorting call is made. The sorting call itself, and the conversation summary, use `triage_profile`
     routing: dict[str, Route] = {}
     triage_profile: str = "economy"
+    # How the tool `knowledge_search` searches, when it is among `tools` and the tenant has knowledge
+    retrieval: Retrieval = Retrieval()
+    memory: Memory = Memory()
     # Hosts a link in an answer may point to (https only). Every other address is removed
     link_hosts: frozenset[str] = frozenset()
     digest: str = ""

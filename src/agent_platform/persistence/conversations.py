@@ -2,6 +2,7 @@
 security, which is the backstop."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -53,6 +54,8 @@ class Message(BaseModel):
     run_id: UUID
     role: str
     content: str
+    # The knowledge passages an answer cites: n, document, excerpt, score
+    sources: list[dict[str, Any]] = []
     created_at: datetime
 
 
@@ -67,7 +70,7 @@ async def messages(
     if await owned.fetchone() is None:
         return None
     cur = await conn.execute(
-        "SELECT id, run_id, role, content, created_at FROM agent.message WHERE tenant_id = %s "
+        "SELECT id, run_id, role, content, sources, created_at FROM agent.message WHERE tenant_id = %s "
         "AND conversation_id = %s ORDER BY seq LIMIT %s",
         (who.tenant_id, conversation_id, limit),
     )

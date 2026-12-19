@@ -16,6 +16,7 @@ from agent_platform.persistence import checkpoints, conversations, runs
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.notify import Listener
 from agent_platform.persistence.runs import Claim, LeaseLost
+from agent_platform.runtime import prompts
 from agent_platform.runtime.agent import Agent
 from agent_platform.runtime.graph import TOO_LONG
 from agent_platform.runtime.lifecycle import Runs, Segment
@@ -77,7 +78,11 @@ def test_a_conversation_end_to_end(stack: Any) -> None:
         assert streamed == "Mock answer to: hello there"
         assert [e["type"] for e in log][-2:] == ["message.completed", "run.completed"]
         pinned = await fetch(pool, "SELECT versions FROM agent.run WHERE id = %s", run_id)
-        assert pinned[0]["versions"] == {"spec": SPEC.pinned, "prices": PRICES.version, "prompts": "1"}
+        assert pinned[0]["versions"] == {
+            "spec": SPEC.pinned,
+            "prices": PRICES.version,
+            "prompts": prompts.VERSION,
+        }
 
         # The next turn of the same conversation sees the first one
         conversation = (

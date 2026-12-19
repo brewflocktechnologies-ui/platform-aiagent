@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # The model gateway. Unset: the mock model answers (tests, and a machine with no provider key)
     model_gateway_url: str | None = None
     model_gateway_key: SecretStr | None = None
+    # The knowledge appliance (ADR-0008). Without a URL the agent has no knowledge tool
+    ragflow_url: str | None = None
+    ragflow_api_key: SecretStr | None = None
     models: str = "agents/models.yaml"
     # Tracing to Langfuse, local or cloud. Unset: nothing is sent. Message text only when trace_content
     langfuse_public_key: str | None = None

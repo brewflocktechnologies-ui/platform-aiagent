@@ -6,8 +6,9 @@ is written to give the same result the second time.
 import asyncio
 import hashlib
 import json
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 from typing import Annotated, Any, TypedDict
 
@@ -29,7 +30,7 @@ from agent_platform.models.metering import Meter
 from agent_platform.models.router import ModelUnavailable, Router
 from agent_platform.observability import tracing
 from agent_platform.observability.logging import log
-from agent_platform.persistence import conversations, runs
+from agent_platform.persistence import conversations, memory, runs
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.ledger import BudgetExceeded
 from agent_platform.runtime import prompts
@@ -43,6 +44,7 @@ LIMIT = "I could not finish this within the limits of one request. Please try ag
 WITHHELD = "I can't share that."
 BUDGET = "I can't answer right now: the usage budget for this workspace has been reached."
 APPROVAL_TTL = 24 * 3600.0
+PASSAGE_CHARS = 2000
 
 
 class Cancelled(Exception):
@@ -61,6 +63,9 @@ class State(TypedDict, total=False):
     answer: str
     summary: str
     profile: str
+    memory: str
+    passages: list[dict[str, Any]]
+    sources: list[dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -115,8 +120,19 @@ def build(deps: Deps) -> StateGraph[State]:
             summary, older, through = await conversations.unsummarised(
                 conn, c.tenant_id, c.conversation_id, limits.history_messages + 1
             )
+            known = await memory.facts(conn, c.tenant_id, c.user_id, spec.memory.recall_facts)
+            past = await memory.episodes(
+                conn, c.tenant_id, c.user_id, spec.memory.recall_episodes, besides=c.conversation_id
+            )
+        remembered = SECRETS.sub(
+            "[removed]",
+            prompts.remembered(
+                [(f.key, f.value) for f in known],
+                [(e.created_at.date().isoformat(), e.summary) for e in past],
+            ),
+        )
         if not spec.routing and not older:
-            return {"summary": summary}
+            return {"summary": summary, "memory": remembered}
         clean = [(role, SECRETS.sub("[removed]", text)[:1500]) for role, text in older]
         prompt = prompts.triage(spec, summary, clean, str(state["messages"][-1].content))
         # Call 0 of the run: the answering calls count from 1
@@ -129,7 +145,7 @@ def build(deps: Deps) -> StateGraph[State]:
             message, _ = await deps.router.stream(spec.triage_profile, prompt, [], 400, unseen, meter)
         except (BudgetExceeded, ModelUnavailable, Unpriced) as error:
             log.warning("triage_skipped", reason=type(error).__name__)
-            return {"summary": summary}
+            return {"summary": summary, "memory": remembered}
         category, rewritten = prompts.read_triage(message.text, spec)
         if older and rewritten:
             summary = SECRETS.sub("[removed]", rewritten)[:2000]
@@ -140,7 +156,7 @@ def build(deps: Deps) -> StateGraph[State]:
             "task.classified",
             {"category": category, "profile": profile, "summarised": len(older) if rewritten else 0},
         )
-        return {"summary": summary, "profile": profile}
+        return {"summary": summary, "profile": profile, "memory": remembered}
 
     async def call_model(state: State) -> State:
         await enter("call_model")
@@ -157,7 +173,7 @@ def build(deps: Deps) -> StateGraph[State]:
                 await segment.emit("message.delta", {"text": pending})
                 pending, flushed = "", time.monotonic()
 
-        instructions = prompts.system(spec, state.get("summary", ""))
+        instructions = prompts.system(spec, state.get("summary", ""), state.get("memory", ""))
         prompt: list[BaseMessage] = [SystemMessage(content=instructions), *state["messages"]]
         call_no = state.get("model_calls", 0) + 1
         meter = Meter(segment.write, segment.claim, "call_model", call_no, deps.prices, limits_now)
@@ -258,6 +274,7 @@ def build(deps: Deps) -> StateGraph[State]:
         so a replay overwrites instead of adding."""
         await enter("execute_tools")
         results: list[AnyMessage] = []
+        found = list(state.get("passages", []))
         for d in state["calls"]:
             if d["decision"] == "allowed":
                 tool = granted[d["tool"]]
@@ -266,10 +283,21 @@ def build(deps: Deps) -> StateGraph[State]:
                     # ponytail: read tools are simply run again on a replay. Stored results and
                     # idempotency keys come with the first tool that writes (Phase 4, tool_execution)
                     async with asyncio.timeout(tool.timeout):
-                        content, status = (
-                            await tool.run(tool.arguments.model_validate(d["arguments"])),
-                            "success",
-                        )
+                        result = await tool.run(tool.arguments.model_validate(d["arguments"]))
+                    if isinstance(result, list):  # passages of the knowledge base
+                        numbered = []
+                        for p in result:
+                            text = SECRETS.sub("[removed]", p.text)[:PASSAGE_CHARS]
+                            known = next(
+                                (k for k in found if (k["document_id"], k["text"]) == (p.document_id, text)),
+                                None,
+                            )
+                            if known is None:
+                                known = {"n": len(found) + 1, "text": text, **asdict(p)} | {"text": text}
+                                found.append(known)
+                            numbered.append((known["n"], known["document"], text))
+                        result = prompts.passages(numbered)
+                    content, status = str(result), "success"
                 except Exception as error:
                     content, status = f"The tool failed: {type(error).__name__}", "error"
                 traced.end(output=content, error=None if status == "success" else content)
@@ -287,7 +315,12 @@ def build(deps: Deps) -> StateGraph[State]:
                     status=status,
                 )
             )
-        return {"messages": results, "calls": [], "tool_calls": state.get("tool_calls", 0) + len(results)}
+        return {
+            "messages": results,
+            "calls": [],
+            "tool_calls": state.get("tool_calls", 0) + len(results),
+            "passages": found,
+        }
 
     async def verify_output(state: State) -> State:
         await enter("verify_output")
@@ -296,8 +329,21 @@ def build(deps: Deps) -> StateGraph[State]:
         leaked = any(
             line.strip() in answer for line in spec.instructions.splitlines() if len(line.strip()) > 40
         )
+        found = state.get("passages", [])
+        cited = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
+        sources = [
+            {k: p[k] for k in ("n", "document", "document_id", "dataset_id", "score")}
+            | {"excerpt": p["text"][:300]}
+            for p in found
+            if p["n"] in cited
+        ]
         if answer and not leaked:
-            return {"answer": answer}
+            if found and not sources:
+                # Passages were shown and the answer names none: often "I could not find it", sometimes
+                # a forgotten citation. Recorded, not asked again: a second answer would be streamed
+                # over the first for no gain the person can see
+                await segment.emit("answer.uncited", {"passages": len(found)})
+            return {"answer": answer, "sources": sources}
         if state.get("retried"):
             return {"answer": WITHHELD}
         await segment.emit("message.retracted", {})
