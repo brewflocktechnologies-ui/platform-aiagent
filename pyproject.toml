@@ -17,6 +17,9 @@ dependencies = [
     "langchain-openai>=1.8.11",
     "langfuse>=5.3.0",
     "httpx>=0.28",
+    "mcp>=2.4.0",
+    "jsonschema>=4.26.0",
+    "httpx2>=2.18.1",
 ]
 
 [dependency-groups]
@@ -28,6 +31,7 @@ dev = [
     "import-linter>=2.5",
     "pip-audit>=2.9",
     "types-pyyaml>=6.0.12.20261217",
+    "types-jsonschema>=4.26.0.20261006",
 ]
 
 [build-system]
@@ -68,7 +72,8 @@ type = "layers"
 layers = [
     "agent_platform.api",
     "agent_platform.runtime",
-    "agent_platform.models | agent_platform.tools | agent_platform.knowledge",
+    "agent_platform.models | agent_platform.knowledge | agent_platform.mcp_adapter",
+    "agent_platform.tools",
     "agent_platform.persistence",
     "agent_platform.observability | agent_platform.settings | agent_platform.spec | agent_platform.cost | agent_platform.safety",
 ]
@@ -88,6 +93,43 @@ source_modules = [
     "agent_platform.settings",
 ]
 forbidden_modules = ["psycopg", "psycopg_pool"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Only the MCP adapter speaks MCP"
+type = "forbidden"
+source_modules = [
+    "agent_platform.api",
+    "agent_platform.runtime",
+    "agent_platform.models",
+    "agent_platform.tools",
+    "agent_platform.knowledge",
+    "agent_platform.persistence",
+    "agent_platform.observability",
+    "agent_platform.safety",
+    "agent_platform.cost",
+    "agent_platform.spec",
+    "agent_platform.settings",
+]
+forbidden_modules = ["mcp", "httpx2"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Only the models package talks to a model provider (T21)"
+type = "forbidden"
+source_modules = [
+    "agent_platform.api",
+    "agent_platform.runtime",
+    "agent_platform.tools",
+    "agent_platform.knowledge",
+    "agent_platform.persistence",
+    "agent_platform.observability",
+    "agent_platform.safety",
+    "agent_platform.cost",
+    "agent_platform.spec",
+    "agent_platform.settings",
+]
+forbidden_modules = ["langchain_openai", "openai"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

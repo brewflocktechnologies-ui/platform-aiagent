@@ -56,3 +56,21 @@ def test_api_docs_are_off_outside_local(key: object) -> None:
 
     app = create_app(make_settings(environment="production", auth_issuer="https://auth.test/realms/t"))
     assert app.docs_url is None and app.openapi_url is None
+
+
+def test_t21_only_the_model_gateway_is_given_a_provider_key() -> None:
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    services = yaml.safe_load(Path("compose.yaml").read_text(encoding="utf-8"))["services"]
+    provider = re.compile("GEMINI|GOOGLE|OPENAI|ANTHROPIC|MISTRAL|COHERE|AZURE|BEDROCK|GROQ")
+    holders = {
+        name
+        for name, service in services.items()
+        for variable in service.get("environment") or {}
+        if provider.search(str(variable))
+    }
+    assert holders == {"model-gateway"}
+    assert not any(service.get("env_file") for service in services.values())  # nothing is passed wholesale

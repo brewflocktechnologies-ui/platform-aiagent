@@ -4,6 +4,7 @@ import json
 import time
 from collections.abc import Callable, Iterator
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -193,3 +194,98 @@ def test_only_the_platform_administrator_sets_a_tenants_limit(
     # At the hard limit: refused, whatever the person's own allowance
     assert call("PUT", path, "root", A, json={"hard_limit": "0"}, claims=PLATFORM_ADMIN).status_code == 204
     assert answer_to(call, "hello")[0] == BUDGET
+
+
+def test_t12_a_message_sent_twice_with_one_key_starts_one_run(call: Callable[..., Any]) -> None:
+    conversation = call("POST", "/conversations", "alice", A, json={"title": "api"}).json()["id"]
+    path = f"/conversations/{conversation}/messages"
+
+    def send(text: str, key: str, who: str = "alice") -> Any:
+        return call("POST", path, who, A, json={"text": text}, headers={"Idempotency-Key": key})
+
+    first = send("hello", "key-000001")
+    again = send("hello", "key-000001")  # the first is still being answered: no 409, the same run
+    assert first.status_code == again.status_code == 202 and first.json() == again.json()
+    stream(call, conversation)
+    assert send("hello", "key-000001").json() == first.json()  # and after it was answered
+    assert len(call("GET", path, "alice", A).json()) == 2
+
+    # the same key for something else is refused; a key is one person's; a bad key is a bad request
+    assert send("something else", "key-000001").json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert send("hello", "key-000001", "alan").status_code == 404
+    assert send("hello", "short").status_code == 400
+    other = send("hello", "key-000002")
+    assert other.status_code == 202 and other.json() != first.json()
+    stream(call, conversation)
+    admin(f"DELETE FROM agent.idempotency_request WHERE tenant_id = '{A}'")
+
+
+def test_t17_a_person_and_a_tenant_may_send_only_so_many_messages_a_minute(
+    settings: Any, seeded: None, key: rsa.RSAPrivateKey, token: Callable[..., str]
+) -> None:
+    # no workers: the runs stay queued, which is all the limit looks at
+    low = settings.model_copy(update={"rate_user_per_minute": 2, "rate_tenant_per_minute": 3})
+    admin(f"DELETE FROM agent.run WHERE tenant_id IN ('{A}', '{B}')")
+    with make_client(low, key) as client:
+
+        def send(subject: str, tenant: UUID = A) -> Any:
+            headers = {"Authorization": f"Bearer {token(sub=subject)}", "X-Tenant-ID": str(tenant)}
+            made = client.post("/api/v1/conversations", headers=headers, json={"title": "api"}).json()
+            return client.post(
+                f"/api/v1/conversations/{made['id']}/messages", headers=headers, json={"text": "hi"}
+            )
+
+        assert [send("alice").status_code for _ in range(3)] == [202, 202, 429]
+        refused = send("alice")
+        assert refused.json()["code"] == "RATE_LIMITED" and refused.headers["Retry-After"] == "60"
+        assert send("alan").status_code == 202  # another person still may, until the tenant is full
+        assert send("alan").status_code == 429 and send("olga").status_code == 429
+        assert send("bob", B).status_code == 202  # another tenant is not affected
+        # a minute later the same person may again
+        admin(f"UPDATE agent.run SET created_at = now() - interval '61 seconds' WHERE tenant_id = '{A}'")
+        assert send("alice").status_code == 202
+    admin(
+        f"DELETE FROM agent.pending_work WHERE tenant_id IN ('{A}', '{B}'); "
+        f"DELETE FROM agent.conversation WHERE tenant_id IN ('{A}', '{B}') AND title = 'api'"
+    )
+
+
+def test_t24_every_admin_route_refuses_a_member(call: Callable[..., Any]) -> None:
+    limit = {"hard_limit": "1"}
+    bodies = {
+        ("GET", "/api/v1/admin/budgets"): None,
+        ("PUT", "/api/v1/admin/budgets/user"): limit,
+        ("PUT", "/api/v1/admin/tenants/{tenant_id}/budget"): limit,
+        ("DELETE", "/api/v1/admin/users/{user_id}/memory"): None,
+        ("GET", "/api/v1/admin/audit"): None,
+    }
+    # the committed description of the API, which `tasks.py check` holds equal to the code
+    described = json.loads(Path("docs/api/openapi.json").read_text(encoding="utf-8"))["paths"]
+    found = {(m.upper(), path) for path, methods in described.items() if "/admin/" in path for m in methods}
+    assert found == set(bodies), "a new admin route: add it here, with a body that is valid"
+    for (method, path), body in bodies.items():
+        concrete = path.removeprefix("/api/v1").format(tenant_id=A, user_id=ALICE)
+        refused = call(method, concrete, "alice", A, **({"json": body} if body else {}))
+        assert (refused.status_code, refused.json()["code"]) == (403, "FORBIDDEN"), (method, path)
+
+
+def test_t20_what_people_write_and_their_tokens_stay_out_of_the_logs(
+    call: Callable[..., Any], no_budgets: None
+) -> None:
+    import structlog
+    from structlog.testing import capture_logs
+
+    before = structlog.get_config()["wrapper_class"]
+    structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(0))  # every level, for this test
+    with capture_logs() as lines:
+        conversation = call("POST", "/conversations", "alice", A, json={"title": "api"}).json()["id"]
+        path = f"/conversations/{conversation}/messages"
+        assert call("POST", path, "alice", A, json={"text": "the code word is HERON-5518"}).status_code == 202
+        seen = stream(call, conversation)
+        assert "HERON-5518" in next(data for _, kind, data in seen if kind == "message.completed")["text"]
+        assert call("POST", path, "alice", A, json={}).status_code == 400
+        assert call("GET", "/conversations", "nobody", A).status_code == 403
+    structlog.configure(wrapper_class=before)
+    logged = json.dumps(lines, default=str)
+    assert len(lines) >= 4  # the service did log these requests
+    assert "HERON-5518" not in logged and "eyJ" not in logged and "Bearer" not in logged

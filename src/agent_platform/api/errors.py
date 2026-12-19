@@ -10,11 +10,13 @@ from agent_platform.observability.logging import log
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, title: str) -> None:
-        self.status, self.code, self.title = status, code, title
+    def __init__(self, status: int, code: str, title: str, retry_after: int | None = None) -> None:
+        self.status, self.code, self.title, self.retry_after = status, code, title, retry_after
 
 
-def problem(request: Request, status: int, code: str, title: str) -> JSONResponse:
+def problem(
+    request: Request, status: int, code: str, title: str, retry_after: int | None = None
+) -> JSONResponse:
     body = {
         "type": "about:blank",
         "title": title,
@@ -23,13 +25,15 @@ def problem(request: Request, status: int, code: str, title: str) -> JSONRespons
         "request_id": getattr(request.state, "request_id", None),
     }
     headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    if retry_after is not None:
+        headers = {"Retry-After": str(retry_after)}
     return JSONResponse(body, status_code=status, media_type="application/problem+json", headers=headers)
 
 
 def install(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api(request: Request, exc: ApiError) -> JSONResponse:
-        return problem(request, exc.status, exc.code, exc.title)
+        return problem(request, exc.status, exc.code, exc.title, exc.retry_after)
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:

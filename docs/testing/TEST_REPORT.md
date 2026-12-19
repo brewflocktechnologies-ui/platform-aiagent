@@ -286,3 +286,92 @@ Not verified: PDF or any format but Markdown; documents longer than one passage;
 In every run: two notes, each from one metered call (about $0.00015), the order number in the note, the card number in none, and nothing known after deleting.
 
 Not verified: a planted rule in other wordings or languages, or arriving through a document or tool result instead of the person; more than three episodes; expiry (no test moves the clock); two closes of one conversation at the same moment (the row lock is the design, no test races it); a close run killed midway (it uses the run lifecycle that `failover` checks, for a turn only).
+
+## Phase 3, context budget and housekeeping, 2026-12-19
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates | `uv run tasks.py check` | Exit 0 |
+| Tests | `uv run tasks.py test -rs` | **155 passed, 0 skipped, 0 failed** (89 unit, 66 integration) |
+| Live checks, rerun on this code | `smoke`, `memory-check`, `knowledge-check`, `trace-check`, `failover` | 6 of 6; 8 of 8; 8 of 8; 8 of 8; 8 of 8 |
+
+New tests: the order in which a full context loses parts (unit, on sizes chosen to cross each step); housekeeping closes a conversation whose messages were made two hours old, leaves a fresh one, writes the episode, deletes expired memory, and keeps or drops its own work row.
+
+Not verified: housekeeping in the running service (its row is due an hour after a tenant's first message, and nothing is idle for a day here); a context that reaches the budget on a real model; how far the four-characters estimate is from the provider's count; the image scan was not rerun (no dependency changed).
+
+## Phase 4, first slice: a writing tool and its approval, 2026-12-19
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates | `uv run tasks.py check` | Exit 0 |
+| Tests | `uv run tasks.py test -rs` | **164 passed, 0 skipped, 0 failed** (89 unit, 75 integration), three runs in a row on the final layout |
+| Schema isolation in `platform-db` after V60 | `psql -f db/tests/agent_rls.sql` | Passed |
+| Approval, live on Gemini | `uv run tasks.py approval-check` | History below; 9 of 9 on the final code, three times |
+| Other live checks, rerun | `smoke`, `memory-check`, `knowledge-check`, `trace-check`, `failover` | 6 of 6; 8 of 8; 8 of 8; 8 of 8; 8 of 8 |
+
+New tests: approve, reject, edit (and three invalid edits), expire, cancel through the API; only the person of the run decides a confirmation (another member, the tenant's owner and another tenant get 404); a staff approval needs the permission and another person (T11); stored arguments changed after the decision are not run (T10); an executor killed right after the write, and the step run again by another, leaves one fact and one execution row (T12); a card number is not remembered even when confirmed.
+
+`approval-check` history:
+
+| Run | Result |
+|---|---|
+| 1 | 7 of 8: my check wanted "German" and the model, having saved that the person prefers German, answered "Deutsch". The check now accepts both |
+| 2 | 8 of 8, but the answer after a confirmed save was "Please confirm!". Tool description, tool result and instructions were reworded; a ninth check was added for it |
+| 3 | 9 of 9 |
+| 4 | **Crashed in the check itself**: the first answer did not arrive within 80 s after the tool had run. The gateway log shows the provider refusing calls for quota (HTTP 429) at that time, after five live checks back to back. The cause is likely, not proven: the run's state was removed with the check's tenant before I looked |
+| 5 to 7 | 9 of 9 each |
+
+Found while building:
+
+- A test module that starts the API (which executes runs itself) cannot also drive runs with its own executor: the two raced, once in four full runs. The lower-level tests moved to their own module.
+- A card number in the person's message is masked before the model reads it, so the model asked to remember "[removed]". The tool refuses the mask as well as a secret.
+
+Not verified: the image scan was not rerun (no dependency changed); two people deciding the same staff approval at the same moment (the compare-and-set is from Phase 2, no new race test); an edit that races an expiry; more than one approval in one model turn through the API; what a real model does when a person insists on saving an instruction as a fact and confirms it.
+
+## Phase 4, second slice: duplicate requests, rate limits, threat table, 2026-12-19
+
+| Check | Command | Result |
+|---|---|---|
+| Static gates | `uv run tasks.py check` | Exit 0 (five import rules: new, only the models package talks to a provider) |
+| Tests | `uv run tasks.py test -rs` | **170 passed, 0 skipped, 0 failed** (90 unit, 80 integration) |
+| Schema isolation in `platform-db` after V61, V62 | `psql -f db/tests/agent_rls.sql` | Passed |
+| Live checks | `smoke`, `approval-check`, `knowledge-check`, `failover` | 6 of 6; 9 of 9; 8 of 8; 8 of 8 |
+| Live, memory | `memory-check` | History below; 9 of 9 on the final check, three times, before the last wording change of one instruction; once after it (see the end of this section) |
+
+New tests: one key, one run (sent while the first is answered, after it, by another person, with another body, with a bad key); the limit per person and per tenant, another tenant unaffected, and free again after a minute; every admin route refuses a member, and the test fails when a route is added without being listed; a canary in a message and the caller's token are absent from everything the service logs; a model that always asks for three tools is stopped at the model-call and tool-call limits; only the model gateway is given a provider key.
+
+`memory-check` after `memory_write` existed:
+
+| Run | Result |
+|---|---|
+| 1, 2 | Failed without a word: the helper hid the output of a failed command. It now prints the last lines |
+| 3 | 8 of 8, and after deleting memory the model **invented** an earlier contact ("you asked about setting up a workspace account"). One instruction was added: with no note, say there is no record |
+| 4 to 6 | Failed, HTTP 409: the model had asked to save something, the run waited for a confirmation, and the check tried to close the conversation meanwhile. The check now refuses such requests like a person would, and reports them |
+| 7 to 9 | 9 of 9 each. In two of the three the model asked, unprompted, to save the card number (already masked) or the complaint as a fact. Both were refused by the check; the tool would have refused the mask itself |
+
+Found: the model offers to save facts nobody asked it to, against its instructions, in about half the live runs of this script. The approval is what stops it; this is the case the design was made for.
+
+Not verified: the rate limit under truly simultaneous posts (it counts without locking, so it can be passed by the number of posts in flight); idempotency for any route but message posts; removal of old idempotency keys by housekeeping (the statement runs in the housekeeping test, no row was aged); a secret scan of the repository; the image scan was not rerun (no dependency changed).
+
+## Phase 4, third slice: audit log and MCP adapter, 2026-12-19
+
+| What | Command | Outcome |
+|---|---|---|
+| Format, lint, types (68 files), 6 import contracts, advisories, Compose, API baseline | `uv run tasks.py check` | Exit 0 |
+| All tests | `uv run tasks.py test -rs` | 193 passed (110 unit, 83 integration), none skipped; run twice |
+| Schema test, with V63 applied | `psql < db/tests/agent_rls.sql` in `platform-db` | Passed; it now fails if `agent_app` may update, delete or truncate `audit_event` or `tool_execution` |
+| Service rebuilt, gateway | `uv run tasks.py up`, `smoke` | Healthy; 6 of 6 |
+| MCP, live on Gemini | `uv run tasks.py mcp-check` | 3 of 3: both pinned tools found at start; "12 km in miles" answered 7.46 from `mcp_local_convert_units`; "5 business days after 2026-12-18" answered 2026-12-25 from `mcp_local_add_business_days` |
+| Approval and memory, live, with audit rows now written in those transactions | `approval-check`, `memory-check` | 9 of 9 each, one run each |
+| Image scan after adding `mcp`, `jsonschema`, `httpx2` | Trivy, `HIGH,CRITICAL`, fixable | 0 findings |
+
+New tests: T19 through the API (five actions on record, the right actor, no content, a member and another tenant's administrator refused) and at the database (UPDATE, DELETE, TRUNCATE refused; another tenant reads nothing); T13 (a description changed after pinning: not offered, logged; a missing tool; a server away); T14 (the header a server is sent); T15 (16 addresses); the real local server over stdio against the pins of `agents/mcp.yaml`; an MCP tool called by the agent end to end on the mock model, and a call whose arguments break the server's schema denied before the server is called.
+
+Not run, not verified:
+
+- `trace-check`, `knowledge-check`, `failover`, `model-check` were not rerun for this slice.
+- A request to an MCP server over HTTP: the only server is stdio. The key header is tested on the object that sends it, not on the wire; the address check is tested as a function.
+- An MCP server that hangs (the registry's 20 second timeout applies; not tested for a child process), or returns very large or hostile text (capped at 4000 characters and fenced; no test with hostile text).
+- A tool changed while the service runs: discovery is at start only.
+- The audit rows for an expired approval and for a changed limit have no test of their own; the other five actions do.
+- Audit under load, and how long rows are kept: there is no retention for `audit_event` yet.

@@ -258,3 +258,66 @@ def test_closing_through_the_api_writes_the_episode_and_ends_the_conversation(
     assert call("DELETE", f"/memory/episodes/{episodes[0]['id']}", "alan", A).status_code == 404
     assert call("DELETE", f"/memory/episodes/{episodes[0]['id']}", "alice", A).status_code == 204
     assert call("GET", "/memory", "alice", A).json()["episodes"] == []
+
+
+def test_housekeeping_closes_idle_conversations_and_removes_expired_memory(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent(), idle_hours=1, remember=True, housekeeping=600)
+        idle = await talk(pool, executor, WHO, "the lamp of order 7 flickers")
+        fresh = await talk(pool, executor, WHO, "hello")
+        admin(
+            f"UPDATE agent.message SET created_at = now() - interval '2 hours' "
+            f"WHERE conversation_id = '{idle}'"
+        )
+        async with tenant_transaction(pool, A) as conn:
+            await memory.store_episode(conn, A, ALAN, fresh, "stale", 1)
+            await memory.write_fact(conn, A, ALAN, "plan", "Team", "test")
+        admin(
+            f"UPDATE agent.memory_episode SET expires_at = now() - interval '1 second' "
+            f"WHERE user_id = '{ALAN}'"
+        )
+        admin(
+            f"UPDATE agent.memory_fact SET expires_at = now() - interval '1 second' WHERE user_id = '{ALAN}'"
+        )
+
+        # the tenant's row was made by its first message and is not due yet
+        assert await executor.sweep_once() == 0
+        admin(f"UPDATE agent.pending_work SET due_at = now() WHERE kind = 'RETENTION' AND tenant_id = '{A}'")
+        assert await executor.sweep_once() >= 1  # the housekeeping, and perhaps the close run it queued
+        await executor.sweep_once()
+        await executor.idle()
+
+        states = await fetch(pool, "SELECT id, status FROM agent.conversation WHERE title = 'lifecycle'")
+        assert {s["id"]: s["status"] for s in states} == {idle: "CLOSED", fresh: "OPEN"}
+        async with tenant_transaction(pool, A) as conn:
+            (episode,) = [e for e in await memory.episodes(conn, A, ALICE) if e.conversation_id == idle]
+            assert "order 7" in episode.summary
+            left = await (
+                await conn.execute(
+                    "SELECT (SELECT count(*) FROM agent.memory_fact) + (SELECT count(*) FROM "
+                    "agent.memory_episode WHERE user_id = %s) AS n",
+                    (ALAN,),
+                )
+            ).fetchone()
+            assert left is not None and left["n"] == 0
+        # one conversation is still open: the row stays, due later; with none open it goes
+        due = await fetch(
+            pool,
+            "SELECT due_at > now() AS later FROM agent.pending_work "
+            "WHERE kind = 'RETENTION' AND tenant_id = %s",
+            A,
+        )
+        assert [d["later"] for d in due] == [True]
+        await close(pool, executor, WHO, fresh)
+        # other tests' conversations in this tenant count as open too
+        admin(f"UPDATE agent.conversation SET status = 'CLOSED' WHERE tenant_id = '{A}'")
+        admin(f"UPDATE agent.pending_work SET due_at = now() WHERE kind = 'RETENTION' AND tenant_id = '{A}'")
+        await executor.sweep_once()
+        assert (
+            await fetch(
+                pool, "SELECT 1 FROM agent.pending_work WHERE kind = 'RETENTION' AND tenant_id = %s", A
+            )
+            == []
+        )
+
+    stack(work)

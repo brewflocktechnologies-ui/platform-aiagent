@@ -112,6 +112,18 @@ async def delete_fact(conn: Conn, tenant_id: UUID, user_id: UUID, fact_id: UUID)
     return cur.rowcount > 0
 
 
+async def expire(conn: Conn, tenant_id: UUID) -> int:
+    """Removes what has passed its expiry: it stopped being read the moment it expired."""
+    gone = 0
+    for table in ("agent.memory_fact", "agent.memory_episode"):
+        cur = await conn.execute(
+            f"DELETE FROM {table} WHERE tenant_id = %s AND expires_at <= now()",  # noqa: S608  two fixed names
+            (tenant_id,),
+        )
+        gone += cur.rowcount
+    return gone
+
+
 async def forget(conn: Conn, tenant_id: UUID, user_id: UUID) -> int:
     """Everything remembered about one person. Returns how many rows went."""
     gone = 0

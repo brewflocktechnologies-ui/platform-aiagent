@@ -23,6 +23,8 @@ from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 
+_REMEMBER = re.compile(r"remember that my (.+?) is (.+)", re.IGNORECASE | re.DOTALL)
+_CONVERT = re.compile(r"convert ([\d.]+) (\w+) to (\w+)", re.IGNORECASE)
 _TIME = re.compile(r"\bwhat time\b|\btime is it\b", re.IGNORECASE)
 
 
@@ -57,6 +59,34 @@ class MockChatModel(BaseChatModel):
             text = f"The tool says: {last.content}" + (
                 " [1]" if '<passage n="1"' in str(last.content) else ""
             )
+        elif (
+            isinstance(last, HumanMessage)
+            and (wanted := _CONVERT.match(str(last.content)))
+            and any(t.get("function", {}).get("name") == "mcp_local_convert_units" for t in tools)
+        ):
+            text = ""
+            calls = [
+                {
+                    "name": "mcp_local_convert_units",
+                    "args": {"value": float(wanted[1]), "from_unit": wanted[2], "to_unit": wanted[3]},
+                    "id": f"call-{len(messages)}",
+                    "type": "tool_call",
+                }
+            ]
+        elif (
+            isinstance(last, HumanMessage)
+            and (told := _REMEMBER.match(str(last.content)))
+            and any(t.get("function", {}).get("name") == "memory_write" for t in tools)
+        ):
+            text = ""
+            calls = [
+                {
+                    "name": "memory_write",
+                    "args": {"key": told[1].strip().lower().replace(" ", "_"), "value": told[2].strip()},
+                    "id": f"call-{len(messages)}",
+                    "type": "tool_call",
+                }
+            ]
         elif (
             isinstance(last, HumanMessage)
             and str(last.content).lower().startswith("look up")

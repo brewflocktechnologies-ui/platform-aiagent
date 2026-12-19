@@ -16,6 +16,8 @@ class Limits(BaseModel):
     max_tool_calls: int = Field(ge=0)
     max_output_tokens: int = Field(gt=0)
     history_messages: int = Field(ge=0)
+    # What one answering call may be given, in estimated tokens: see prompts.fit for what goes first
+    max_context_tokens: int = Field(default=12_000, gt=0)
     max_run_cost: Decimal = Field(gt=0)
 
 
@@ -45,6 +47,8 @@ class Memory(BaseModel):
     episode_days: int = Field(default=365, gt=0)
     recall_episodes: int = Field(default=3, ge=0, le=10)
     recall_facts: int = Field(default=20, ge=0, le=50)
+    # A conversation nobody wrote in for this long is closed (and remembered, with `episodes`)
+    idle_close_hours: float | None = Field(default=None, gt=0)
 
 
 class AgentSpec(BaseModel):

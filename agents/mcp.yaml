@@ -1,0 +1,13 @@
+# The MCP servers this release may use (ADR-0009), and the tools of each that it offers the model.
+# A tool is offered only while the hash of its name, description and input schema is the one written here.
+# When a server changes a tool, the service logs `mcp_tool_changed` and stops offering it: read the new
+# definition, then put its hash here (`uv run tasks.py mcp-pins` prints the current ones).
+servers:
+  local:
+    transport: stdio
+    command: [python, -m, agent_platform.mcp_adapter.local_server]
+    tools:
+      convert_units:
+        sha256: 2c238fea1af2db26467dff32920a31c3ce24135203ee3b4293fcb67b76c587ea
+      add_business_days:
+        sha256: 838eb7dc55edf020ad2242fa9563f2ee23d91203223aa6d53f3f2cdd5fe1e3ce

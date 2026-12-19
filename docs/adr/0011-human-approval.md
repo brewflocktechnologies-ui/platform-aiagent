@@ -59,3 +59,11 @@ Everything above survives a restart: the pause is a checkpoint, the approval and
 
 - Creating a ticket is not instant in the default configuration, and the conversation is paused until the decision, expiry or cancel (ADR-0006). That is the intended trade.
 - Reviewers need a queue: the admin console lists pending approvals for the tenant.
+
+## As built (Phase 4, first slice, 2026-12-19)
+
+- `agent.tool_execution` (`platform-db` V60) holds the result of a call that wrote. Tools that read are not stored and run again on a replay.
+- A writing tool is a function given the connection of one transaction, in which `execute_tools` looks for a stored result, uses up the approval (`consumed_at`, matched on the recomputed hash), runs the tool and stores the result.
+- Deciding: `GET /approvals` and `POST /approvals/{id}/decision`. Somebody who may not decide an approval gets 404, as if it did not exist. A lost race, an expired or a cancelled approval is 409.
+- An edit is validated against the tool's argument shape before it is stored (422), and again by `tool_policy` on resume.
+- Not built: `GET /approvals/{id}` with an excerpt of the conversation as evidence; expiry per tool (24 hours for all).

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.types import Command
+from pydantic import BaseModel
 
 from agent_platform.cost import Prices, Unpriced
 from agent_platform.knowledge import Knowledge
@@ -17,7 +18,7 @@ from agent_platform.persistence import knowledge as sources
 from agent_platform.persistence.checkpoints import checkpointer
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.ledger import BudgetExceeded
-from agent_platform.runtime import prompts, retrieval
+from agent_platform.runtime import prompts, remember, retrieval
 from agent_platform.runtime.graph import Cancelled, Deps, State, build
 from agent_platform.runtime.lifecycle import Outcome, Segment
 from agent_platform.safety import SECRETS
@@ -45,6 +46,15 @@ class Agent:
             tools,
         )
         self._prices, self._budgets, self._knowledge = prices, budgets, knowledge
+
+    def arguments(self, tool: str) -> type[BaseModel] | None:
+        """The shape of a tool's arguments, for whoever edits a call before approving it."""
+        made_per_run: dict[str, type[BaseModel]] = {
+            retrieval.NAME: retrieval.Query,
+            remember.NAME: remember.Fact,
+        }
+        known = self._tools.get(tool)
+        return known.arguments if known else made_per_run.get(tool)
 
     async def __call__(self, segment: Segment) -> Outcome:
         mine = segment.claim
@@ -106,6 +116,8 @@ class Agent:
             if datasets:  # a tenant without knowledge is not offered the tool
                 tool = retrieval.search_tool(self._knowledge, set(datasets), self._spec.retrieval)
                 tools = tools | {tool.name: tool}
+        if remember.NAME in self._spec.tools:
+            tools = tools | {remember.NAME: remember.write_tool(mine.tenant_id, mine.user_id)}
         deps = Deps(self._spec, self._router, tools, segment, self._pool, self._prices, self._budgets)
         async with checkpointer(self._checkpoints, mine.tenant_id, mine) as saver:
             graph = build(deps).compile(checkpointer=saver)

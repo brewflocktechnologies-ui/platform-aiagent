@@ -8,7 +8,7 @@ before it reads it.
 import json
 import re
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
 from agent_platform.spec import AgentSpec
 
@@ -52,6 +52,66 @@ def system(spec: AgentSpec, summary: str, remembered: str = "") -> str:
             _inside("conversation_summary", summary),
         ]
     return "\n".join(parts) if len(parts) > 1 else spec.instructions
+
+
+LEFT_OUT = "[left out: the context was full]"
+
+
+def tokens(text: str) -> int:
+    # ponytail: four characters a token. It runs low for code and for scripts other than Latin; use the
+    # provider's own count if a budget ever has to be exact
+    return len(text) // 4 + 1
+
+
+def fit(
+    spec: AgentSpec,
+    summary: str,
+    remembered: str,
+    messages: list[BaseMessage],
+    tools: list[dict[str, object]],
+    budget: int,
+) -> tuple[list[BaseMessage], list[str]]:
+    """The whole input of an answering call, within `budget` tokens (R-19). When it does not fit, parts go
+    in a fixed order, least needed first: earlier turns of the conversation from the oldest, its summary,
+    what is remembered of the person, then results of this run's tools from the oldest. The instructions,
+    the tools and the person's message always stay. Returns the input and the names of what was dropped;
+    "over" among them means it still did not fit."""
+    start = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=0)
+    earlier, turn = list(messages[:start]), list(messages[start:])
+    fixed = tokens(json.dumps(tools, default=str))
+    dropped: list[str] = []
+
+    def over() -> bool:
+        said = sum(
+            tokens(str(m.content)) + tokens(json.dumps(getattr(m, "tool_calls", None) or [], default=str))
+            for m in earlier + turn
+        )
+        return fixed + tokens(system(spec, summary, remembered)) + said > budget
+
+    def drop(name: str) -> None:
+        if name not in dropped:
+            dropped.append(name)
+
+    while earlier and over():
+        del earlier[0]
+        while earlier and not isinstance(earlier[0], HumanMessage):  # history starts with the person
+            del earlier[0]
+        drop("earlier_turns")
+    if summary and over():
+        summary = ""
+        drop("summary")
+    if remembered and over():
+        remembered = ""
+        drop("memory")
+    for i, message in enumerate(turn):
+        if not over():
+            break
+        if isinstance(message, ToolMessage) and message.content != LEFT_OUT:
+            turn[i] = message.model_copy(update={"content": LEFT_OUT})
+            drop("tool_results")
+    if over():
+        drop("over")
+    return [SystemMessage(content=system(spec, summary, remembered)), *earlier, *turn], dropped
 
 
 def remembered(facts: list[tuple[str, str]], episodes: list[tuple[str, str]]) -> str:

@@ -30,3 +30,14 @@ The MCP specification in force is revision `2026-07-28`: stateless, Streamable H
 
 - A small adapter of our own (discovery, hash check, call). We track SDK releases ourselves.
 - OAuth-protected MCP servers are out of v1; static credentials only. Recorded as a limitation.
+
+## As built (Phase 4, 2026-12-19)
+
+- Package `agent_platform.mcp_adapter`; an import rule keeps `mcp` and its HTTP client out of every other package.
+- Servers and pins are a file of the release, `agents/mcp.yaml` (setting `MCP_SERVERS`), not a database table: approving a changed tool is a reviewed change to that file, and `uv run tasks.py mcp-pins` prints the current hashes. A changed or missing tool is logged (`mcp_tool_changed`, `mcp_tool_missing`) and not offered. It is **not** written to `agent.audit_event`: that table is per tenant and a server's tools are not a tenant's.
+- Names are `mcp_<server>_<tool>`, with underscores, because providers refuse a dot in a tool name.
+- A tool is offered to an agent only when the AgentSpec also grants it by that name.
+- Arguments from the model are checked against the server's pinned input schema before the server is called.
+- The local server is a child process over stdio, started per call, not a Compose service: nothing listens on a port.
+- Discovery happens once, when an instance starts. A server that changes a tool afterwards is caught at the next start, not during a run.
+- Not built: a description override shown in place of the server's is supported in the file but unused; a connection kept open between calls; an external server (the address check exists and is tested, the name is looked up once before the connection and again by it).

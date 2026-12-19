@@ -439,3 +439,54 @@ def test_messages_that_leave_the_recent_window_are_folded_into_the_summary(stack
         assert (await remembered())["summary"] == "Summary of 2 earlier messages."
 
     stack(work)
+
+
+def test_t17_a_model_that_never_stops_calling_tools_is_stopped_at_the_limits(stack: Any) -> None:
+    class Looping(MockChatModel):
+        def _answer(self, messages: list[Any], tools: list[dict[str, Any]]) -> Any:
+            from langchain_core.messages import AIMessage
+
+            call = {"name": "clock_now", "args": {}, "id": f"call-{len(messages)}", "type": "tool_call"}
+            usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+            return AIMessage(content="", tool_calls=[call] * 3, usage_metadata=usage)
+
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        tools, ran = counting("NONE")
+        router = Router({name: [("mock", Looping())] for name in ROUTED.profiles})
+        executor = Runs(pool, "live", agent(tools, router=router))
+        run_id = await ask(pool, "go on for ever")
+        await executor.kick(A, run_id)
+        await executor.idle()
+        assert await status(pool, run_id) == "COMPLETED"
+        assert (await answers(pool, run_id))[0].startswith("I could not finish this within the limits")
+        calls = await fetch(
+            pool, "SELECT count(*) AS n FROM agent.model_invocation WHERE run_id = %s", run_id
+        )
+        assert calls[0]["n"] == SPEC.limits.max_model_calls
+        assert len(ran) == SPEC.limits.max_tool_calls  # every call past the limit was denied, not run
+        assert "tool.denied" in await events(pool, run_id)
+
+    stack(work)
+
+
+def test_a_tool_of_the_local_mcp_server_is_called_like_any_other(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        from agent_platform import mcp_adapter
+        from agent_platform.tools.registry import NATIVE
+
+        remote = await mcp_adapter.discover(mcp_adapter.load("agents/mcp.yaml"))  # the real child process
+        executor = Runs(pool, "live", agent(NATIVE | remote))
+        run_id = await ask(pool, "convert 5 km to mi")
+        await executor.kick(A, run_id)
+        await executor.idle()
+        assert (await answers(pool, run_id))[
+            0
+        ] == "The tool says: <tool_result>\n5.0 km = 3.10686 mi\n</tool_result>"
+        # what the model asks for is checked against the server's pinned schema before anything is called
+        bad = await ask(pool, "convert 5 km to parsecs")
+        await executor.kick(A, bad)
+        await executor.idle()
+        assert "Not done: invalid arguments" in (await answers(pool, bad))[0]
+        assert "tool.denied" in await events(pool, bad)
+
+    stack(work)

@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 
+from agent_platform import mcp_adapter
 from agent_platform.api import errors, routes
 from agent_platform.api.auth import TokenVerifier
 from agent_platform.cost import load_prices
@@ -70,13 +71,22 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
             else None
         )
         log.info("knowledge", configured=knowledge is not None)
+        remote = await mcp_adapter.discover(
+            mcp_adapter.load(settings.mcp_servers), settings.mcp_allow_external
+        )
+        log.info("mcp", tools=sorted(remote))
+        tools = NATIVE | remote
+        agent = Agent(pool, saved, spec, router, tools, load_prices(settings.prices), budgets, knowledge)
+        app.state.agent = agent
         app.state.runs = Runs(
             pool,
             f"{socket.gethostname()}-{uuid4().hex[:8]}",
-            Agent(pool, saved, spec, router, NATIVE, load_prices(settings.prices), budgets, knowledge),
+            agent,
             lease=lease,
             heartbeat=lease / 3,
             max_active=settings.max_active_runs,
+            idle_hours=spec.memory.idle_close_hours,
+            remember=spec.memory.episodes,
         )
         app.state.listener = Listener(settings)
         listening = asyncio.create_task(app.state.listener.run()) if settings.run_workers else None

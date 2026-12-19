@@ -2,7 +2,7 @@
 
 The AI agent service of the support platform: one logical agent (LangGraph, from Phase 2) behind a FastAPI API, with a small static console. The platform root `CLAUDE.md` applies here as well; this file adds what is specific.
 
-State and next steps: `docs/PROJECT_STATUS.md`. Decisions: `docs/adr/`. The build brief is `research.txt`; the plan is `docs/IMPLEMENTATION_ROADMAP.md`. **Today: Phase 1 and most of Phase 2.** The agent runs end to end (graph, checkpoints, run lifecycle, event stream, budget ledger), on Gemini through the model gateway when `.env` has a provider key and on the mock model otherwise (always in tests). Traces go to Langfuse (local, profile `observability`, or cloud) when its keys are set. Knowledge: RAGFlow as a private appliance (`knowledge/ragflow`), searched by the tool `knowledge_search`, answers with numbered sources. Memory: an episode per closed conversation and facts per person, read back as fenced data. No writing tools yet.
+State and next steps: `docs/PROJECT_STATUS.md`. Decisions: `docs/adr/`. The build brief is `research.txt`; the plan is `docs/IMPLEMENTATION_ROADMAP.md`. **Today: Phase 1 and most of Phase 2.** The agent runs end to end (graph, checkpoints, run lifecycle, event stream, budget ledger), on Gemini through the model gateway when `.env` has a provider key and on the mock model otherwise (always in tests). Traces go to Langfuse (local, profile `observability`, or cloud) when its keys are set. Knowledge: RAGFlow as a private appliance (`knowledge/ragflow`), searched by the tool `knowledge_search`, answers with numbered sources. Memory: an episode per closed conversation and facts per person, read back as fenced data. One writing tool, `memory_write`, behind the person's confirmation; an audit log; tools of one local MCP server (Phase 4, most of it).
 
 ## Commands
 
@@ -21,6 +21,9 @@ uv run tasks.py knowledge-ingest <tenant-id> customer <file>...   # add document
 uv run tasks.py knowledge-eval    # live: retrieval on evals/knowledge, and what the evidence floor lets through
 uv run tasks.py knowledge-check   # live, about two minutes: sources, tenant separation, RAGFlow stopped
 uv run tasks.py memory-check      # live, about a minute: a closed conversation is remembered, then forgotten
+uv run tasks.py approval-check    # live, about a minute: a fact is saved only after the person confirms
+uv run tasks.py mcp-check         # live, half a minute: the local MCP server's two tools answer a question
+uv run tasks.py mcp-pins          # the hash of every tool the MCP servers offer now, for agents/mcp.yaml
 uv run tasks.py failover     # two instances; kills the one executing a run and checks the other finishes it (about a minute)
 uv run tasks.py test         # all tests (stops the running service meanwhile); pytest arguments may follow
 uv run tasks.py openapi      # rewrite docs/api/openapi.json after an intended API change
@@ -43,6 +46,10 @@ Integration tests (`tests/integration`, marker `integration`) need the platform 
 - **Checkpoints** use their own pool (`persistence.checkpoints`), one connection per executing run with the tenant set for the session; never call the library's `setup()`.
 - **Knowledge** (ADR-0008): code depends on the port `knowledge.Knowledge`, never on `knowledge.ragflow` (import rule). The datasets of a search come from `agent.knowledge_source` for the run's tenant, never from a request or from model output. `knowledge/ragflow/upstream/` is the vendor's files unchanged: change `compose.override.yaml`, not them.
 - **Memory** (ADR-0015): `persistence.memory` stores and reads, never calls a model, and every function names tenant and person. What is remembered reaches the model inside the `<memory>` fence only. A fact is written by the confirmed tool only (Phase 4), never as a side effect of an answer.
+- **A tool that writes** sets `Tool.transact`, not `run`: it is given the connection of the transaction that also stores its result (`agent.tool_execution`) and uses up its approval, so it happens once. It needs an approval mode unless a person never has to agree. Who may decide is `runs.approval_for`; never decide with `runs.decide` from a route.
+- **A new admin route** is added to `test_t24_every_admin_route_refuses_a_member`, which fails until it is. Threats and their tests: `docs/security/THREAT_TESTS.md`.
+- **Audit** (`persistence.audit.record`): an action a person must be able to answer for (a decision, a write, an erasure, a changed limit) writes its row in the same transaction. Names, counts and hashes only, never content. The table cannot be updated or deleted by the service.
+- **MCP** (ADR-0009): only `mcp_adapter` imports `mcp`. A server and its tools are in `agents/mcp.yaml`, each tool pinned by hash; nothing of a request, a person or a model reaches a server except the checked arguments. Read-only tools only. After changing the local server's tools, run `mcp-pins` and update the file.
 - **Tool names** use letters, digits and underscores (`clock_now`), which is what providers accept.
 - **Errors** are `ApiError(status, code, title)`: RFC 9457 with a stable `code`. Nothing internal in a response.
 - **Logs** are JSON with the request id; never a token, a password, a body or message content.

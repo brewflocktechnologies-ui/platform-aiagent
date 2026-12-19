@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     run_lease_seconds: float = 30
     max_active_runs: int = 8
     tenant_run_cap: int = 20
+    # The MCP servers of this release, and whether one outside this machine and network may be among them
+    mcp_servers: str = "agents/mcp.yaml"
+    mcp_allow_external: bool = False
+    # Messages a person, and all people of a tenant together, may send in a minute
+    rate_user_per_minute: int = 20
+    rate_tenant_per_minute: int = 300
     stream_seconds: float = 300
 
     # Hard limits in US dollars per UTC day (ADR-0013). Per-tenant overrides arrive with the admin API

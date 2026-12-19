@@ -1,20 +1,21 @@
 import asyncio
 import contextlib
+import hashlib
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from decimal import Decimal
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, Field, PlainSerializer, model_validator
+from pydantic import BaseModel, Field, PlainSerializer, ValidationError, model_validator
 
 from agent_platform.api.auth import Caller, Identity, caller, identity
 from agent_platform.api.errors import ApiError
 from agent_platform.observability.logging import log
-from agent_platform.persistence import conversations, ledger, memory, runs
+from agent_platform.persistence import audit, conversations, idempotency, ledger, memory, runs
 from agent_platform.persistence.conversations import Conversation, Message
 from agent_platform.persistence.db import (
     Conn,
@@ -101,13 +102,32 @@ class Started(BaseModel):
 
 @api.post("/conversations/{conversation_id}/messages", status_code=202)
 async def send_message(
-    conversation_id: UUID, body: NewMessage, request: Request, who: Annotated[Caller, Depends(caller)]
+    conversation_id: UUID,
+    body: NewMessage,
+    request: Request,
+    who: Annotated[Caller, Depends(caller)],
+    idempotency_key: Annotated[str | None, Header(min_length=8, max_length=128)] = None,
 ) -> Started:
-    """Stores the message and queues its run. The answer arrives on the event stream."""
-    cap = request.app.state.settings.tenant_run_cap
+    """Stores the message and queues its run. The answer arrives on the event stream. Sent again with the
+    same `Idempotency-Key`, it answers with the run the first one started and starts nothing."""
+    settings = request.app.state.settings
+    limits = (settings.rate_user_per_minute, settings.rate_tenant_per_minute)
+    asked = hashlib.sha256(f"{conversation_id}\n{body.text}".encode()).hexdigest()
     try:
         async with inside_tenant(request, who, "agent.use") as (conn, principal):
-            run_id = await runs.start(conn, principal, conversation_id, body.text, cap)
+            if idempotency_key and (first := await idempotency.seen(conn, principal, idempotency_key, asked)):
+                return Started(run_id=first)
+            run_id = await runs.start(
+                conn, principal, conversation_id, body.text, settings.tenant_run_cap, per_minute=limits
+            )
+            if idempotency_key and run_id:
+                await idempotency.record(conn, principal, idempotency_key, asked, run_id)
+    except idempotency.KeyReused:
+        raise ApiError(
+            422, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used for a different request"
+        ) from None
+    except runs.RateLimited:
+        raise ApiError(429, "RATE_LIMITED", "Too many messages in a minute; try again shortly", 60) from None
     except runs.ConversationBusy:
         raise ApiError(409, "CONVERSATION_BUSY", "The previous message is still being answered") from None
     except runs.TooManyRuns:
@@ -130,6 +150,61 @@ async def list_messages(
     if found is None:
         raise NOT_FOUND
     return found
+
+
+@api.get("/approvals")
+async def list_approvals(request: Request, who: Annotated[Caller, Depends(caller)]) -> list[runs.Approval]:
+    """What waits for the caller's decision: their own confirmations, and, with the permission to
+    approve, the actions other people of the tenant asked for."""
+    async with inside_tenant(request, who, "agent.use") as (conn, principal):
+        return await runs.pending_approvals(conn, principal)
+
+
+class Decision(BaseModel):
+    decision: Literal["approve", "reject"]
+    # Approve a changed call instead of the one asked for. It is checked like any call of the tool
+    arguments: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def only_an_approval_is_edited(self) -> Self:
+        if self.decision == "reject" and self.arguments is not None:
+            raise ValueError("a rejection takes no arguments")
+        return self
+
+
+class Decided(BaseModel):
+    status: Literal["APPROVED", "REJECTED"]
+
+
+@api.post("/approvals/{approval_id}/decision")
+async def decide_approval(
+    approval_id: UUID, body: Decision, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> Decided:
+    """One decision per approval: the first one counts, a second is refused, as is one after expiry or
+    after the run was cancelled."""
+    status: Literal["APPROVED", "REJECTED"] = "APPROVED" if body.decision == "approve" else "REJECTED"
+    try:
+        async with inside_tenant(request, who, "agent.use") as (conn, principal):
+            asked = await runs.approval_for(conn, principal, approval_id)
+            if asked is None:
+                raise NOT_FOUND
+            if body.arguments is not None:
+                shape = request.app.state.agent.arguments(asked.tool)
+                try:
+                    assert shape is not None  # noqa: S101  an approval is only made for a known tool
+                    shape.model_validate(body.arguments)
+                except ValidationError, AssertionError:
+                    raise ApiError(
+                        422, "INVALID_ARGUMENTS", "The changed values are not valid for this action"
+                    ) from None
+            await runs.decide_as(conn, principal, asked, status, body.arguments)
+    except runs.AlreadyDecided:
+        raise ApiError(
+            409, "ALREADY_DECIDED", "This was already decided, has expired or was cancelled"
+        ) from None
+    # Committed. The run resumes when none of its approvals is left open; any instance may take it
+    await request.app.state.runs.kick(principal.tenant_id, asked.run_id)
+    return Decided(status=status)
 
 
 class Closed(BaseModel):
@@ -174,7 +249,8 @@ async def list_memory(request: Request, who: Annotated[Caller, Depends(caller)])
 @api.delete("/memory", status_code=204)
 async def forget_me(request: Request, who: Annotated[Caller, Depends(caller)]) -> None:
     async with inside_tenant(request, who, "agent.use") as (conn, p):
-        await memory.forget(conn, p.tenant_id, p.user_id)
+        gone = await memory.forget(conn, p.tenant_id, p.user_id)
+        await audit.record(conn, p.tenant_id, p.user_id, "memory.erased", "user", p.user_id, rows=gone)
 
 
 @api.delete("/memory/facts/{fact_id}", status_code=204)
@@ -200,7 +276,19 @@ async def forget_user(user_id: UUID, request: Request, who: Annotated[Caller, De
     whether or not there was anything: it does not say who exists."""
     async with inside_tenant(request, who, "agent.admin") as (conn, p):
         gone = await memory.forget(conn, p.tenant_id, user_id)
+        await audit.record(conn, p.tenant_id, p.user_id, "memory.erased", "user", user_id, rows=gone)
     log.info("memory_erased", by=str(p.user_id), rows=gone)
+
+
+@api.get("/admin/audit")
+async def read_audit(
+    request: Request,
+    who: Annotated[Caller, Depends(caller)],
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[audit.Event]:
+    """The tenant's latest recorded actions, newest first."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, p):
+        return await audit.recent(conn, p.tenant_id, limit)
 
 
 class RunStatus(BaseModel):
@@ -322,6 +410,17 @@ async def set_user_budget(body: NewLimit, request: Request, who: Annotated[Calle
             body.hard_limit,
             str(principal.user_id),
         )
+        if done:
+            await audit.record(
+                conn,
+                principal.tenant_id,
+                principal.user_id,
+                "budget.changed",
+                "user" if body.user_id else "tenant",
+                body.user_id,
+                scope="USER",
+                hard_limit=str(body.hard_limit),
+            )
     if not done:
         raise NOT_FOUND
     log.info("budget_changed", scope="USER", tenant_id=str(principal.tenant_id), by=str(principal.user_id))
@@ -338,6 +437,19 @@ async def set_tenant_budget(
         done = await ledger.set_limit(
             conn, tenant_id, "TENANT", None, body.soft_limit, body.hard_limit, who.subject
         )
+        if done:
+            # The platform's administrator need not be a person this service knows: named in the details
+            await audit.record(
+                conn,
+                tenant_id,
+                None,
+                "budget.changed",
+                "tenant",
+                tenant_id,
+                scope="TENANT",
+                hard_limit=str(body.hard_limit),
+                by=who.subject,
+            )
     if not done:
         raise NOT_FOUND
     log.info("budget_changed", scope="TENANT", tenant_id=str(tenant_id), by=who.subject)

@@ -34,6 +34,9 @@ DELETE FROM agent.pending_work WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.budget_balance WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.budget WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.knowledge_source WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.audit_event WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.idempotency_request WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.memory_fact WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.conversation WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM platform.tenant_membership WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM platform.external_identity WHERE issuer = '{ISSUER}';
@@ -74,6 +77,9 @@ def settings() -> Any:
         db_port=5432,
         AGENT_DB_PASSWORD=os.environ["AGENT_DB_PASSWORD"],
         db_pool_max=1,
+        # the API tests send more in a minute than a person may; the test of the limit sets its own
+        rate_user_per_minute=10_000,
+        rate_tenant_per_minute=10_000,
     )
 
 

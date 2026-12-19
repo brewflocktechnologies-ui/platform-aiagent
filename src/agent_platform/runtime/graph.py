@@ -4,8 +4,6 @@ is written to give the same result the second time.
 """
 
 import asyncio
-import hashlib
-import json
 import re
 import time
 from dataclasses import asdict, dataclass
@@ -15,15 +13,12 @@ from typing import Annotated, Any, TypedDict
 from langchain_core.messages import (
     AIMessage,
     AnyMessage,
-    BaseMessage,
     HumanMessage,
-    SystemMessage,
     ToolMessage,
 )
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import interrupt
-from pydantic import ValidationError
 
 from agent_platform.cost import Prices, Unpriced
 from agent_platform.models.metering import Meter
@@ -81,10 +76,11 @@ class Deps:
 
 def action_hash(tool: str, arguments: Any, segment: Segment, call_id: str) -> str:
     c = segment.claim
-    canonical = json.dumps(
-        [tool, arguments, str(c.tenant_id), str(c.conversation_id), str(c.run_id), call_id], sort_keys=True
-    )
-    return hashlib.sha256(canonical.encode()).hexdigest()
+    return runs.action_hash(tool, arguments, c.tenant_id, c.conversation_id, c.run_id, call_id)
+
+
+class NotApproved(Exception):
+    """What is about to run is not what a person approved, or its approval was already used."""
 
 
 def build(deps: Deps) -> StateGraph[State]:
@@ -173,11 +169,19 @@ def build(deps: Deps) -> StateGraph[State]:
                 await segment.emit("message.delta", {"text": pending})
                 pending, flushed = "", time.monotonic()
 
-        instructions = prompts.system(spec, state.get("summary", ""), state.get("memory", ""))
-        prompt: list[BaseMessage] = [SystemMessage(content=instructions), *state["messages"]]
         call_no = state.get("model_calls", 0) + 1
         meter = Meter(segment.write, segment.claim, "call_model", call_no, deps.prices, limits_now)
         tools = [t.schema() for t in granted.values()]
+        prompt, dropped = prompts.fit(
+            spec,
+            state.get("summary", ""),
+            state.get("memory", ""),
+            list(state["messages"]),
+            tools,
+            limits.max_context_tokens,
+        )
+        if dropped:
+            await segment.emit("context.trimmed", {"dropped": dropped, "call": call_no})
         try:
             message, attempts = await deps.router.stream(
                 state.get("profile", spec.profile), prompt, tools, limits.max_output_tokens, on_text, meter
@@ -235,7 +239,7 @@ def build(deps: Deps) -> StateGraph[State]:
                 try:
                     assert tool is not None  # noqa: S101
                     tool.arguments.model_validate(decision["arguments"])
-                except ValidationError:
+                except ValueError:  # pydantic's error is one; so is a refusal by an MCP tool's schema
                     decision |= {"decision": "denied", "reason": "invalid arguments"}
             decision.setdefault("decision", "allowed")
             calls.append(decision)
@@ -280,10 +284,30 @@ def build(deps: Deps) -> StateGraph[State]:
                 tool = granted[d["tool"]]
                 traced = tracing.start("tool", d["tool"], given=d["arguments"])
                 try:
-                    # ponytail: read tools are simply run again on a replay. Stored results and
-                    # idempotency keys come with the first tool that writes (Phase 4, tool_execution)
-                    async with asyncio.timeout(tool.timeout):
-                        result = await tool.run(tool.arguments.model_validate(d["arguments"]))
+                    given = tool.arguments.model_validate(d["arguments"])
+                    if tool.transact is not None:
+                        # A tool that writes: the stored result, the approval's one use, the change and
+                        # its record are one transaction. Run again, this step finds the result
+                        call_id = str(d["id"])
+                        async with segment.write() as conn:
+                            result = await runs.stored_result(conn, segment.claim, call_id)
+                            if result is None:
+                                digest = action_hash(d["tool"], d["arguments"], segment, call_id)
+                                approved = tool.approval == "NONE" or await runs.consume(
+                                    conn, segment.claim, call_id, digest
+                                )
+                                if not approved:
+                                    raise NotApproved
+                                result = await tool.transact(conn, given)
+                                await runs.store_result(
+                                    conn, segment.claim, call_id, d["tool"], result, d["arguments"]
+                                )
+                    else:
+                        # ponytail: a tool that reads is simply run again on a replay, and its result
+                        # is not stored. Store it too if a read ever costs money or must not repeat
+                        assert tool.run is not None  # noqa: S101  a tool has one or the other
+                        async with asyncio.timeout(tool.timeout):
+                            result = await tool.run(given)
                     if isinstance(result, list):  # passages of the knowledge base
                         numbered = []
                         for p in result:

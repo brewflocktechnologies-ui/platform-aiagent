@@ -15,7 +15,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from agent_platform.observability.logging import log
-from agent_platform.persistence import ledger, runs
+from agent_platform.persistence import idempotency, ledger, memory, runs
 from agent_platform.persistence.db import Conn, Pool, Unavailable, tenant_transaction
 from agent_platform.persistence.runs import Claim, LeaseLost
 
@@ -70,7 +70,11 @@ class Runs:
         max_recoveries: int = 3,
         max_active: int = 8,
         sweep_every: float = 1,
+        idle_hours: float | None = None,
+        remember: bool = False,
+        housekeeping: float = 3600,
     ) -> None:
+        self._idle_hours, self._remember, self._housekeeping = idle_hours, remember, housekeeping
         self._pool, self._instance, self._body = pool, instance, body
         self._lease, self._heartbeat, self._max_recoveries = lease, heartbeat, max_recoveries
         self._max_active, self._sweep_every = max_active, sweep_every
@@ -114,6 +118,15 @@ class Runs:
                 await runs.expire(conn, work)
             elif work.kind == "RESERVATION_REAP":
                 await ledger.reap(conn, work.tenant_id, work.ref_id)
+            elif work.kind == "RETENTION":
+                gone = await memory.expire(conn, work.tenant_id)
+                await idempotency.expire(conn, work.tenant_id)
+                queued = await runs.housekeep(
+                    conn, work, self._idle_hours, self._remember, self._housekeeping
+                )
+                if gone or queued:
+                    # The close runs have their own RECOVER rows: this sweep or the next takes them
+                    log.info("housekeeping", expired=gone, closed=len(queued))
             else:
                 return 0  # kinds of later phases
         if mine is not None:

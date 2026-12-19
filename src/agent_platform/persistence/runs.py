@@ -11,12 +11,17 @@ Every function takes a connection that is already inside the tenant (`db.tenant_
 `db.member_transaction`), except `due_work`, which reads the index with no tenant set.
 """
 
+import hashlib
+import json
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
+from pydantic import BaseModel
 
+from agent_platform.persistence import audit
 from agent_platform.persistence.db import Conn, Pool, Principal
 from agent_platform.persistence.notify import CHANNEL
 
@@ -30,6 +35,10 @@ class LeaseLost(Exception):
 
 class ConversationBusy(Exception):
     """The conversation already has a run that has not ended."""
+
+
+class RateLimited(Exception):
+    """More messages in the last minute than the person or the tenant may send."""
 
 
 class TooManyRuns(Exception):
@@ -85,7 +94,15 @@ async def _drop_work(conn: Conn, tenant_id: UUID, kind: str, ref_id: UUID) -> No
 # --- starting ---------------------------------------------------------------------------------------------
 
 
-async def start(conn: Conn, who: Principal, conversation_id: UUID, text: str, tenant_cap: int) -> UUID | None:
+async def start(
+    conn: Conn,
+    who: Principal,
+    conversation_id: UUID,
+    text: str,
+    tenant_cap: int,
+    housekeeping: float = 3600,
+    per_minute: tuple[int, int] | None = None,
+) -> UUID | None:
     """The user's message and its run, queued. None when the conversation is not the caller's own open one."""
     # The lock makes two posts to one conversation take turns; the unique index is the backstop
     owned = await _one(
@@ -106,6 +123,18 @@ async def start(conn: Conn, who: Principal, conversation_id: UUID, text: str, te
     assert counts is not None  # noqa: S101  an aggregate always answers a row
     if counts["here"]:
         raise ConversationBusy
+    if per_minute is not None:
+        # ponytail: counted, not locked: messages sent at the same instant in different conversations can
+        # pass the limit by the number of them. A counter row per window if that ever matters
+        recent = await _one(
+            conn,
+            "SELECT count(*) FILTER (WHERE user_id = %s) AS mine, count(*) AS everyone FROM agent.run "
+            "WHERE tenant_id = %s AND kind = 'TURN' AND created_at > now() - interval '60 seconds'",
+            (who.user_id, who.tenant_id),
+        )
+        assert recent is not None  # noqa: S101
+        if recent["mine"] >= per_minute[0] or recent["everyone"] >= per_minute[1]:
+            raise RateLimited
     if counts["executing"] >= tenant_cap:
         raise TooManyRuns
     run = await _one(
@@ -120,6 +149,12 @@ async def start(conn: Conn, who: Principal, conversation_id: UUID, text: str, te
         (who.tenant_id, conversation_id, run["id"], text),
     )
     await _set_work(conn, who.tenant_id, "RECOVER", run["id"])
+    # A tenant with conversations has housekeeping to do: see `housekeep`
+    await conn.execute(
+        "INSERT INTO agent.pending_work (tenant_id, kind, ref_id, due_at) VALUES (%s, 'RETENTION', %s, "
+        "now() + make_interval(secs => %s)) ON CONFLICT (kind, ref_id) DO NOTHING",
+        (who.tenant_id, who.tenant_id, housekeeping),
+    )
     return run["id"]  # type: ignore[no-any-return]
 
 
@@ -163,6 +198,42 @@ async def close(
     assert run is not None  # noqa: S101
     await _set_work(conn, who.tenant_id, "RECOVER", run["id"])
     return (run["id"],)
+
+
+async def housekeep(
+    conn: Conn, work: Work, idle_hours: float | None, remember: bool, every: float
+) -> list[UUID]:
+    """A due RETENTION row, one per tenant (its ref_id is the tenant): closes conversations nobody wrote in
+    for `idle_hours`, as their owners would, and returns the close runs it queued. The row comes back
+    every `every` seconds while the tenant has an open conversation, and goes when it has none: the next
+    message makes it again."""
+    queued: list[UUID] = []
+    if idle_hours is not None:
+        cur = await conn.execute(
+            "SELECT c.id, c.user_id FROM agent.conversation c WHERE c.tenant_id = %s AND c.status = 'OPEN' "
+            "AND COALESCE((SELECT max(m.created_at) FROM agent.message m WHERE m.tenant_id = c.tenant_id "
+            "AND m.conversation_id = c.id), c.created_at) < now() - make_interval(secs => %s) "
+            "AND NOT EXISTS (SELECT 1 FROM agent.run r WHERE r.tenant_id = c.tenant_id AND "
+            "r.conversation_id = c.id AND r.status IN ('QUEUED', 'RUNNING', 'WAITING_APPROVAL', 'RESUMING')) "
+            # ponytail: 20 a pass; a tenant with a backlog is worked off over the next passes
+            "ORDER BY c.created_at LIMIT 20 FOR UPDATE OF c SKIP LOCKED",
+            (work.tenant_id, idle_hours * 3600),
+        )
+        for row in await cur.fetchall():
+            owner = Principal(work.tenant_id, row["user_id"], frozenset())
+            closed = await close(conn, owner, row["id"], remember)
+            if closed and closed[0]:
+                queued.append(closed[0])
+    open_left = await _one(
+        conn,
+        "SELECT 1 FROM agent.conversation WHERE tenant_id = %s AND status = 'OPEN' LIMIT 1",
+        (work.tenant_id,),
+    )
+    if open_left or len(queued) == 20:
+        await _set_work(conn, work.tenant_id, "RETENTION", work.ref_id, every)
+    else:
+        await conn.execute("DELETE FROM agent.pending_work WHERE id = %s", (work.id,))
+    return queued
 
 
 # --- one executor per run ---------------------------------------------------------------------------------
@@ -360,6 +431,8 @@ async def decide(
     )
     if won is None:
         return False
+    # reviewer None: nobody decided, it ran out
+    await audit.record(conn, tenant_id, reviewer, f"approval.{decision.lower()}", "approval", approval_id)
     # Still RUNNING means the executor has not paused yet: its pause transaction will see this decision
     if run["status"] == "WAITING_APPROVAL" and not await _pending(conn, tenant_id, found["run_id"]):
         await conn.execute(
@@ -413,6 +486,179 @@ async def end_cancelled(
     )
     await emit(conn, tenant_id, conversation_id, run_id, "run.cancelled", {})
     await _drop_work(conn, tenant_id, "RECOVER", run_id)
+
+
+class Approval(BaseModel):
+    """What a person is asked to decide: made by code from the stored call, never the model's words."""
+
+    id: UUID
+    conversation_id: UUID
+    run_id: UUID
+    tool: str
+    arguments: dict[str, Any]
+    mode: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class AlreadyDecided(Exception):
+    """Somebody decided first, it expired, or its run was cancelled."""
+
+
+# Who may decide (ADR-0011): a confirmation, the person the run belongs to and nobody else, whatever their
+# role; a staff approval, somebody with the permission who did not ask for the action
+_MINE = (
+    "((mode = 'USER_CONFIRM' AND requester_id = %(me)s) "
+    "OR (mode = 'STAFF_APPROVAL' AND %(staff)s AND requester_id <> %(me)s))"
+)
+_APPROVAL = "id, conversation_id, run_id, tool, arguments, mode, created_at, expires_at"
+
+
+def _decider(who: Principal) -> dict[str, Any]:
+    return {"tenant": who.tenant_id, "me": who.user_id, "staff": "agent.approve" in who.permissions}
+
+
+async def pending_approvals(conn: Conn, who: Principal) -> list[Approval]:
+    cur = await conn.execute(
+        f"SELECT {_APPROVAL} FROM agent.approval WHERE tenant_id = %(tenant)s AND status = 'PENDING' "  # noqa: S608
+        f"AND expires_at > now() AND {_MINE} ORDER BY created_at",
+        _decider(who),
+    )
+    return [Approval.model_validate(row) for row in await cur.fetchall()]
+
+
+async def approval_for(conn: Conn, who: Principal, approval_id: UUID) -> Approval | None:
+    """The approval if the caller is one who may decide it, whatever its state. None otherwise: an
+    approval somebody else decides does not exist for the caller."""
+    row = await (
+        await conn.execute(
+            f"SELECT {_APPROVAL} FROM agent.approval WHERE tenant_id = %(tenant)s AND id = %(id)s "  # noqa: S608
+            f"AND {_MINE}",
+            _decider(who) | {"id": approval_id},
+        )
+    ).fetchone()
+    return Approval.model_validate(row) if row else None
+
+
+async def decide_as(
+    conn: Conn,
+    who: Principal,
+    asked: Approval,
+    decision: Literal["APPROVED", "REJECTED"],
+    edited: dict[str, Any] | None = None,
+) -> None:
+    """The decision of a person `approval_for` let through. With `edited` arguments, the original is
+    marked replaced and a new approval of exactly the edited call is made and approved, in this
+    transaction. Raises AlreadyDecided when this request did not win."""
+    approval_id = asked.id
+    if edited is not None and edited != asked.arguments:
+        # The run's lock first, as everywhere: then nothing can pass between the two rows
+        await conn.execute(
+            "SELECT 1 FROM agent.run WHERE tenant_id = %s AND id = %s FOR UPDATE",
+            (who.tenant_id, asked.run_id),
+        )
+        old = await _one(
+            conn,
+            "UPDATE agent.approval SET status = 'SUPERSEDED', reviewer_id = %s, decided_at = now() "
+            "WHERE tenant_id = %s AND id = %s AND status = 'PENDING' AND expires_at > now() "
+            "RETURNING tool_call_id, requester_id",
+            (who.user_id, who.tenant_id, asked.id),
+        )
+        if old is None:
+            raise AlreadyDecided
+        digest = action_hash(
+            asked.tool, edited, who.tenant_id, asked.conversation_id, asked.run_id, old["tool_call_id"]
+        )
+        new = await _one(
+            conn,
+            "INSERT INTO agent.approval (tenant_id, conversation_id, run_id, tool_call_id, tool, arguments, "
+            "action_hash, mode, requester_id, expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "RETURNING id",
+            (
+                who.tenant_id,
+                asked.conversation_id,
+                asked.run_id,
+                old["tool_call_id"],
+                asked.tool,
+                Jsonb(edited),
+                digest,
+                asked.mode,
+                old["requester_id"],
+                asked.expires_at,
+            ),
+        )
+        assert new is not None  # noqa: S101
+        await audit.record(
+            conn,
+            who.tenant_id,
+            who.user_id,
+            "approval.edited",
+            "approval",
+            asked.id,
+            tool=asked.tool,
+            replaced_by=str(new["id"]),
+            was=audit.digest(asked.arguments),
+            now=audit.digest(edited),
+        )
+        approval_id = new["id"]
+    if not await decide(conn, who.tenant_id, approval_id, decision, who.user_id):
+        raise AlreadyDecided
+
+
+def action_hash(
+    tool: str, arguments: Any, tenant_id: UUID, conversation_id: UUID, run_id: UUID, call_id: str
+) -> str:
+    """What an approval is bound to: this call, with these arguments, in this run."""
+    canonical = json.dumps(
+        [tool, arguments, str(tenant_id), str(conversation_id), str(run_id), call_id], sort_keys=True
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+# --- a tool that writes: once, whatever is replayed ---------------------------------------------------------
+
+
+async def stored_result(conn: Conn, mine: Claim, call_id: str) -> str | None:
+    """What this call of the run already did, if it did."""
+    row = await _one(
+        conn,
+        "SELECT result FROM agent.tool_execution WHERE tenant_id = %s AND run_id = %s AND tool_call_id = %s",
+        (mine.tenant_id, mine.run_id, call_id),
+    )
+    return row["result"] if row else None
+
+
+async def consume(conn: Conn, mine: Claim, call_id: str, digest: str) -> bool:
+    """Uses up the approval of exactly this action. False when there is none, it was used, or what is
+    about to run is not what was approved."""
+    row = await _one(
+        conn,
+        "UPDATE agent.approval SET consumed_at = now() WHERE tenant_id = %s AND run_id = %s "
+        "AND tool_call_id = %s AND status = 'APPROVED' AND consumed_at IS NULL AND action_hash = %s "
+        "RETURNING id",
+        (mine.tenant_id, mine.run_id, call_id, digest),
+    )
+    return row is not None
+
+
+async def store_result(conn: Conn, mine: Claim, call_id: str, tool: str, result: str, arguments: Any) -> None:
+    """With its audit row: a change made by a tool is always on record, in the person's name."""
+    await audit.record(
+        conn,
+        mine.tenant_id,
+        mine.user_id,
+        "tool.executed",
+        "run",
+        mine.run_id,
+        tool=tool,
+        call=call_id,
+        arguments=audit.digest(arguments),
+    )
+    await conn.execute(
+        "INSERT INTO agent.tool_execution (tenant_id, run_id, tool_call_id, tool, result) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (mine.tenant_id, mine.run_id, call_id, tool, result),
+    )
 
 
 # --- the work index ---------------------------------------------------------------------------------------
