@@ -1267,25 +1267,48 @@ def console_check() -> None:
         said = until("the answer", lambda: (call(base + "/messages")[1] or [])[1:])
         results["a question is answered"] = bool(said[0]["content"].strip())
 
-        # The stream, measured: a buffered proxy delivers every frame at the end, so the spread is what counts
+        # The stream, measured. Three things make a naive measurement lie: the agent replays a
+        # conversation from its first row on connect, so an older run's events would arrive at once and
+        # its run.completed would end the reading; a request through the gateway costs seconds here, long
+        # enough for a short answer to be over before the reader starts; and a short answer does not take
+        # long enough to spread. So this uses a conversation of its own, opens the stream first, reads it
+        # in its own thread, and asks for an answer the model has to write for a few seconds.
+        fresh = f"/agent/conversations/{call('/agent/conversations', {'title': 'stream'})[1]['id']}"
         started = time.monotonic()
-        call(base + "/messages", {"text": "Name three colours, one per line."})
-        try:
-            with call(base + "/events", stream=True, wait=20) as events:
-                for raw in events:
-                    line = raw.decode().strip()
-                    if line.startswith("event:"):
-                        seen.append((time.monotonic() - started, line.split(":", 1)[1].strip()))
-                    if seen and seen[-1][1] in ("run.completed", "run.failed"):
-                        break
-        except (TimeoutError, OSError, urllib.error.URLError) as error:
-            print(f"      the stream never arrived: {type(error).__name__}")
+        opened = threading.Event()
+
+        def listen() -> None:
+            try:
+                with call(fresh + "/events", stream=True, wait=30) as events:
+                    opened.set()
+                    for raw in events:
+                        line = raw.decode().strip()
+                        if line.startswith("event:"):
+                            seen.append((time.monotonic() - started, line.split(":", 1)[1].strip()))
+                        if seen and seen[-1][1] in ("run.completed", "run.failed"):
+                            return
+            except Exception as error:  # reported, never raised into the check
+                print(f"      the stream never arrived: {type(error).__name__}")
+            finally:
+                opened.set()
+
+        reader = threading.Thread(target=listen, daemon=True)
+        reader.start()
+        opened.wait(30)
+        # Long enough that the model writes for seconds: a stream then spreads, a buffered one is a burst
+        call(
+            fresh + "/messages",
+            {"text": "Write about 200 words on why the sea is salty. Plain prose, no lists."},
+        )
+        reader.join(120)
         deltas = [at for at, kind in seen if kind == "message.delta"]
         done = next((at for at, kind in seen if kind == "message.completed"), 0.0)
+        spread = (deltas[-1] - deltas[0]) if len(deltas) > 1 else 0.0
         results["the answer is streamed"] = len(deltas) > 1
-        results["and it arrives while it is written, not in one piece at the end"] = bool(
-            deltas and done and done - deltas[0] > 0.3
-        )
+        results["and it arrives as it is written, not in one burst at the end"] = spread > 0.5
+
+        # The long answer has to be finished before that conversation is used again
+        until("the long answer", lambda: len(call(fresh + "/messages")[1] or []) >= 2)
 
         # An approval, decided through the proxy as the console decides it
         call(base + "/messages", {"text": "Please remember that my plan is Team."})
@@ -1300,7 +1323,10 @@ def console_check() -> None:
     if seen:
         print(f"      events: {', '.join(f'{kind} {at:.1f}s' for at, kind in seen)}")
     if deltas:
-        print(f"      first word {deltas[0]:.1f}s, answer complete {done:.1f}s, {len(deltas)} deltas")
+        print(
+            f"      {len(deltas)} deltas: first at {deltas[0]:.1f}s, last at {deltas[-1]:.1f}s "
+            f"(spread {spread:.1f}s), answer complete at {done:.1f}s"
+        )
     for name, ok in results.items():
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
     sys.exit(0 if all(results.values()) else 1)
