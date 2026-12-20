@@ -1,8 +1,18 @@
 # Project status
 
-Updated: 2026-12-20, Phase 5 in progress.
+Updated: 2026-12-20, Phase 6 (final verification) started; Phase 5 complete except the restore test, which the platform owns.
 
 ## Current phase
+
+## Phase 6: final verification (started 2026-12-20)
+
+| Piece | Where | State |
+|---|---|---|
+| Every acceptance criterion of the brief marked with its evidence | `docs/RELEASE_READINESS.md` | Written: A to Q and the eleven cost criteria. Not met: B (no browser sign-in), N (never run on a server), the gateway's spend log, cost reports in a UI |
+| The brief's eighteen-step end-to-end flow as one command | `uv run tasks.py e2e` | 20 of 20 on the real model with RAGFlow, 2026-12-20. It also proved that an approval survives a restart. It does not go through a browser |
+| Clean-room run: empty database, clean volumes | `docs/testing/TEST_REPORT.md` | **Done, 2026-12-20**: eleven volumes removed, 213 DDL and 15 DML migrations applied to an empty database from `platform-db`'s `dev`, the realm rebuilt, then `doctor`, `db-role`, `up`, `smoke`, 250 tests and `e2e` 20 of 20. It found one defect, now fixed: `knowledge-up` kept an API key a wiped appliance no longer accepts |
+| Release-readiness report | `docs/RELEASE_READINESS.md` | Written, with the verdict: not ready, and not claimed to be |
+
 
 **Phase 3, knowledge and memory: both are built and checked live; the gate is met.** The agent searches a tenant's documents in RAGFlow and answers with numbered sources, and remembers a person across conversations (sections "Phase 3" below).
 
@@ -43,12 +53,12 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 | Piece | Where | State |
 |---|---|---|
 | `memory_write`: saves a fact about the person, made per run for that person, refuses a secret | `runtime/remember.py` | Granted in `agents/support.yaml`; facts now have a writer |
-| A writing tool runs inside one transaction with its record: stored result, the approval's single use, the change | `Tool.transact`, `execute_tools`, `agent.tool_execution` (`platform-db` V60) | A step that runs again returns the stored result and writes nothing |
+| A writing tool runs inside one transaction with its record: stored result, the approval's single use, the change | `Tool.transact`, `execute_tools`, `agent.tool_execution` (`platform-db` V66) | A step that runs again returns the stored result and writes nothing |
 | What runs is what was approved: the hash of tool, arguments, tenant, conversation, run and call is recomputed before the write | `runs.action_hash`, `runs.consume` | Tested with the stored arguments changed after the decision |
 | Deciding through the API: `GET /approvals`, `POST /approvals/{id}/decision` (approve, reject, approve with changed arguments) | `api/routes.py`, `runs.pending_approvals`, `approval_for`, `decide_as` | A confirmation: only the person of the run. A staff approval: the permission `agent.approve`, and not the one who asked. Anybody else gets 404 |
 | Edit: the original is marked replaced, a new approval of exactly the edited call is approved, in one transaction; edited values are checked against the tool's shape first | `runs.decide_as` | 422 for an invalid edit, and the approval stays open |
 | Live check | `tasks.py approval-check` | 9 of 9 |
-| Audit: who did what to what, written in the transaction of the action; the service may insert and read, never change or delete | `persistence/audit.py`, `agent.audit_event` (`platform-db` V63), `GET /admin/audit` | Recorded: approval approved, rejected, expired, edited; a writing tool executed; memory erased; a limit changed. Names, counts and hashes only |
+| Audit: who did what to what, written in the transaction of the action; the service may insert and read, never change or delete | `persistence/audit.py`, `agent.audit_event` (`platform-db` V69), `GET /admin/audit` | Recorded: approval approved, rejected, expired, edited; a writing tool executed; memory erased; a limit changed. Names, counts and hashes only |
 | MCP: tools of configured servers enter the same registry as `mcp_<server>_<tool>`; only tools pinned by hash in `agents/mcp.yaml`; a changed tool is not offered | `mcp_adapter/`, `agents/mcp.yaml`, `tasks.py mcp-pins` | One local server over stdio with two read-only tools (`convert_units`, `add_business_days`), granted in `agents/support.yaml` version 5. Read-only tools only. Live `tasks.py mcp-check` 3 of 3 |
 
 ### Gate so far: Phase 4
@@ -61,7 +71,7 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 | T10 (approve X, run Y), T11 (who may decide) | **Met**: tests in `test_tool_writes.py`, `test_approvals.py` |
 | T22 (content rewrites policy through memory) | **Partly**: live, the model did not offer a rule as a fact and refused it in words. In code, `memory_write` refuses a value that reads as a rule for the assistant even when confirmed (`safety.RULE`, English phrasings); whatever passes is read back fenced as data |
 | `ticket.create`, `handoff.escalate` | **Not started**: both write to platform-core, which is the owner's deferred decision on business tools |
-| Duplicate-request test | **Met** for message posts: `Idempotency-Key` on `POST /conversations/{id}/messages` (`agent.idempotency_request`, `platform-db` V61); the same key with another body is 422 |
+| Duplicate-request test | **Met** for message posts: `Idempotency-Key` on `POST /conversations/{id}/messages` (`agent.idempotency_request`, `platform-db` V67); the same key with another body is 422 |
 | Rate limits | **Met** in the service: 20 messages a minute for a person, 300 for a tenant (settings), counted from the runs of the last minute (index V62), 429 with `Retry-After`. Coarse limits at the gateway are the platform's and not set |
 | Threats T5 to T24 each with a passing test | **Not complete**: `docs/security/THREAT_TESTS.md` maps all 24. 20 covered, 3 partly (T7 one poisoned document only, T18 slow model or knowledge base, T22 a rule worded around the check), 1 not applicable yet (T9) |
 | Audit, MCP adapter | **Met** (Phase 4, third slice) |
@@ -81,7 +91,7 @@ Known limits of this slice:
 | Setup without its web pages: account, API key, our model gateway as its embedding provider | `knowledge/ragflow/bootstrap.py`, `tasks.py knowledge-up` | Works, and is safe to run again. Closes the open check of ADR-0008 |
 | Embedding model through the gateway (`gemini-embedding-001`) | `gateway/config.yaml` | RAGFlow holds the gateway key, never a provider key |
 | Knowledge port, RAGFlow adapter, in-memory stand-in for tests | `knowledge/` | 12 unit tests |
-| Tenant to dataset map, one dataset per tenant and audience; a dataset can belong to one tenant only | `agent.knowledge_source` (`platform-db` V58), `persistence/knowledge.py` | Row-level security; unique on the dataset |
+| Tenant to dataset map, one dataset per tenant and audience; a dataset can belong to one tenant only | `agent.knowledge_source` (`platform-db` V64), `persistence/knowledge.py` | Row-level security; unique on the dataset |
 | Ingestion command | `agent_platform/ingest.py`, `tasks.py knowledge-ingest` | Used by the live checks |
 | Search as a tool the model calls (`knowledge_search`), made per run with the tenant's datasets fixed | `runtime/retrieval.py`, `runtime/agent.py` | A tenant without knowledge is not offered the tool |
 | Numbered, fenced passages; sources of an answer stored on the message, sent in `message.completed`, returned by the messages API | `runtime/graph.py`, `runtime/prompts.py` | 6 integration tests |
@@ -104,7 +114,7 @@ Known limits of this slice:
 
 | Piece | Where | State |
 |---|---|---|
-| Episodes and facts, per person of a tenant | `agent.memory_episode`, `agent.memory_fact` (`platform-db` V59), `persistence/memory.py` | Row-level security; every read and delete names tenant and person |
+| Episodes and facts, per person of a tenant | `agent.memory_episode`, `agent.memory_fact` (`platform-db` V65), `persistence/memory.py` | Row-level security; every read and delete names tenant and person |
 | Closing a conversation: `POST /conversations/{id}/close`. It takes no further message and queues a `CLOSE` run | `persistence/runs.py` (`close`), `api/routes.py` | A conversation with nothing in it is closed without a run |
 | The close run: one metered call of the cheapest model writes the episode; secrets are removed before the model sees the text | `runtime/agent.py` (`_close`), `prompts.episode` | Same lease, epoch and recovery as any run; run twice, it replaces its own episode. About $0.00015 a conversation on Gemini |
 | Recall: the person's current facts and latest three episodes, fenced as data in the system prompt | `assemble_context`, `prompts.system` | Spec `memory` (off unless the spec says so) |

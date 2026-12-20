@@ -19,7 +19,7 @@ No container publishes a port. The gateway routes `https://AGENT_HOST/` (console
 
 | # | What | Where | State |
 |---|---|---|---|
-| 1 | Schema `agent` and `agent_checkpoint` migrated (V45 to V63) | `platform-db`, branch `story/PRODUCTOPS-28`; on the server `docker compose run --rm db-roles` in `platform-infra` runs the migrations first | **Open**: the branch is not pushed or merged |
+| 1 | Schema `agent` and `agent_checkpoint` migrated (V50 to V69) | `platform-db`, merged into `dev` on 2026-12-20 (pull request #19); on the server `docker compose run --rm db-roles` in `platform-infra` runs the migrations first | **Done.** They were renumbered from V45 to V63 on the way in: the design-studio work had taken those numbers |
 | 2 | The login `agent_app` with its password | `platform-db`'s `roles.sql` creates it when given `-v agent_password=...` | **Open**: `platform-infra`'s `db-roles` job does not pass that variable yet. Locally `uv run tasks.py db-role` does it, reading `platform-infra`'s `.env`; on the server it is one `psql -f roles.sql` by hand with the three passwords until the job is changed |
 | 3 | A DNS name for the console, pointing at the server | DNS | Yours |
 | 4 | `/bff` on that host routed to `platform-bff`, and a BFF route to this API | `platform-infra`, `platform-bff` | **Open**. Until then the console shell loads and cannot sign in or chat |

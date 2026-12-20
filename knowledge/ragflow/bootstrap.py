@@ -4,7 +4,7 @@ the appliance and the model gateway are reachable. Safe to run again: it makes w
 1. one account for the service (created through the admin API; registration from outside is not used);
 2. its model provider: our model gateway, as an OpenAI-compatible endpoint, with one embedding model;
 3. that embedding model as the account's default;
-4. with NEED_KEY=1, an API key, printed as the only line on standard output.
+4. an API key, printed as the only line on standard output, when none is held or the one held is refused.
 
 RAGFlow wants passwords encrypted with a public key that ships in its image (and so does its private key:
 this is the vendor's sign-in format, not protection).
@@ -72,5 +72,19 @@ default = {
     "model_type": "embedding",
 }
 ok("default embedding model", api.patch("/models/default", json=default))
-if os.environ.get("NEED_KEY") == "1":
+# A key is made when there is none, and when the one we hold no longer works: the appliance keeps its keys
+# in its own stores, so a wiped volume leaves a key in .env that nothing will accept again.
+held = os.environ.get("RAGFLOW_API_KEY", "")
+works = (
+    bool(held)
+    and httpx.get(
+        "http://ragflow:9380/api/v1/datasets",
+        headers={"Authorization": f"Bearer {held}"},
+        params={"page_size": 1},
+        timeout=30,
+    ).status_code
+    == 200
+)
+print(f"the key we hold: {'works' if works else 'is missing or refused'}", file=sys.stderr)
+if not works:
     print(ok("API key", api.post("/system/keys", json={}))["data"]["token"])
