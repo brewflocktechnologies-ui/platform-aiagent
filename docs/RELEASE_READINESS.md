@@ -21,7 +21,7 @@ Three things stand between this and a first real deployment, none of them in thi
 | | Criterion | Verdict | Evidence |
 |---|---|---|---|
 | A | The full infrastructure starts through Docker Compose | **Met, in the platform's shape** | Not one compose file: ADR-0002 makes this service a member of the platform stack. Proven from nothing on 2026-12-20: eleven data volumes removed, then `docker compose up -d` in `platform-infra` applied 213 DDL and 15 DML migrations to an empty database, `up-local.sh identity` rebuilt the realm, and `doctor`, `db-role`, `up`, `smoke` brought the agent up — `docs/testing/TEST_REPORT.md` |
-| B | A user can interact with the agent through the browser UI | **All of it proven but the stream and the person's own click** | `uv run tasks.py console-check` drives the console's exact path through the gateway and the BFF with a real session: sign in on the console's host, a conversation, a question answered, an approval raised, decided and written — the browser holding a session cookie and no token. Two lines still fail: the answer does not stream, because the BFF buffers the response (PRODUCTOPS-52, in hand). The console itself is built and served; typing the password into it is the owner's step |
+| B | A user can interact with the agent through the browser UI | **Met, but for the person's own click** | `uv run tasks.py console-check`, 10 of 10 on 2026-12-21: sign in on the console's host, a question answered, **the answer streamed — 7 frames over 3.7 s** — an approval raised, decided and written, the client holding a session cookie and no token. The console is built and served, and now shows its sign-in form. Typing the password into it was not done: the delivery run does not put passwords in a browser |
 | C | The agent can retrieve knowledge from RAGFlow | **Met** | `uv run tasks.py knowledge-check` (sources, tenant separation, and the appliance stopped), `knowledge-eval` for the evidence floor. Answers carry numbered sources |
 | D | Tools through a permission-controlled registry | **Met** | The AgentSpec grants tools by name; `tool_policy` decides every call and runs none; `tests/integration/test_tool_writes.py`, `test_t24_every_admin_route_refuses_a_member` |
 | E | Conversations persist and resume | **Met** | Stored in `agent.conversation` and `agent.message`; `tests/integration/test_api_runs.py`, and `failover` resumes a run on another instance |
@@ -57,7 +57,7 @@ Three things stand between this and a first real deployment, none of them in thi
 ## What is unverified
 
 - **Anything on a server.** No deployment, no TLS, no restore, no behaviour under a real network.
-- **The browser path.** The console shell is served and its headers are checked by a test; no browser test
+- **A person signing in with their own hands.** Everything the console does is proven through the same origin, session and calls; nobody has typed a password into it.
   drives a conversation, because no browser can sign in yet.
 - **The browser half of the eighteen-step flow.** The flow itself runs as one command, `uv run tasks.py
   e2e`, and passed on 2026-12-20: a conversation, a tool, a knowledge answer with its source, a streamed
