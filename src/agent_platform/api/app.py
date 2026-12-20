@@ -16,7 +16,7 @@ from agent_platform.cost import load_prices
 from agent_platform.knowledge.ragflow import RagflowKnowledge
 from agent_platform.models.catalogue import chains
 from agent_platform.models.router import Router
-from agent_platform.observability import tracing
+from agent_platform.observability import metrics, tracing
 from agent_platform.observability.logging import bind_request, configure, log
 from agent_platform.persistence import checkpoints
 from agent_platform.persistence.db import create_pool
@@ -47,11 +47,13 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         settings.langfuse_host,
         settings.trace_content,
         settings.environment,
+        settings.otlp_traces_endpoint,
     )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # The pool opens without waiting, so the process starts while the database is away: /readyz says so
+        metrics.serve(settings.metrics_port)
         pool = create_pool(settings)
         await pool.open(wait=False)
         app.state.pool = pool
@@ -102,6 +104,7 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         if knowledge:
             await knowledge.close()
         tracing.shutdown()
+        metrics.stop()
         await pool.close()
 
     # The contract is public in local only; elsewhere it is read from the repository

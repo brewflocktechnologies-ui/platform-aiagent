@@ -1,0 +1,24 @@
+# The agent service joined to the platform's monitoring stack: traces to Alloy, metrics scrapeable by
+# Prometheus (INFRA/platform-infra, its `observability` profile). Not this file's own `observability`
+# profile, which is the local Langfuse.
+#
+#   .env:  COMPOSE_FILE=compose.yaml:compose.monitoring.yaml
+#
+# The network exists only while that profile is up, so this is an override and not part of compose.yaml.
+# Prometheus finds the metrics port through a target file in platform-infra, which owns it:
+# observability/targets/local/platform-aiagent.yml, job platform-aiagent, target platform-aiagent:9091.
+services:
+  agent-api:
+    environment:
+      OTLP_TRACES_ENDPOINT: ${OTLP_TRACES_ENDPOINT:-http://alloy:4318/v1/traces}
+    networks:
+      - platform-local
+      - platform-db-net
+      - models
+      - tracing
+      - platform-observability
+
+networks:
+  platform-observability:
+    external: true
+    name: platform-observability

@@ -145,6 +145,56 @@
         "title": "Conversation",
         "type": "object"
       },
+      "Costs": {
+        "description": "What the tenant's model calls cost. `projected_today` is today's spending carried to the end of the\nUTC day at the same rate: arithmetic, not a forecast.",
+        "properties": {
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/Used"
+            },
+            "title": "By Day",
+            "type": "array"
+          },
+          "by_person": {
+            "items": {
+              "$ref": "#/components/schemas/UsedBy"
+            },
+            "title": "By Person",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "hard_limit": {
+            "title": "Hard Limit",
+            "type": "string"
+          },
+          "over_limit_projected": {
+            "title": "Over Limit Projected",
+            "type": "boolean"
+          },
+          "projected_today": {
+            "title": "Projected Today",
+            "type": "string"
+          },
+          "spent_today": {
+            "title": "Spent Today",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "by_day",
+          "by_person",
+          "spent_today",
+          "projected_today",
+          "hard_limit",
+          "over_limit_projected"
+        ],
+        "title": "Costs",
+        "type": "object"
+      },
       "Decided": {
         "properties": {
           "status": {
@@ -558,6 +608,84 @@
         "title": "Started",
         "type": "object"
       },
+      "Used": {
+        "properties": {
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "model",
+          "status",
+          "calls",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cost"
+        ],
+        "title": "Used",
+        "type": "object"
+      },
+      "UsedBy": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "runs",
+          "calls",
+          "cost"
+        ],
+        "title": "UsedBy",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -812,6 +940,81 @@
           }
         },
         "summary": "Set User Budget"
+      }
+    },
+    "/api/v1/admin/costs": {
+      "get": {
+        "description": "Model calls of the last days, per day, model and outcome, and per person; today against the limit.",
+        "operationId": "read_costs_api_v1_admin_costs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Costs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Costs"
       }
     },
     "/api/v1/admin/tenants/{tenant_id}/budget": {

@@ -2,7 +2,7 @@
 
 Status: Phase 0 design, 2026-12-19. Decisions: ADR-0012 (gateway), ADR-0013 (ledger), ADR-0016 (Langfuse). Evidence: `docs/research/findings/03-langfuse-litellm-cost.md`.
 
-The brief also names `MODEL_ROUTING.md`, `BUDGET_ENFORCEMENT.md`, `docs/operations/MODEL_PRICING.md` and `docs/testing/COST_TESTING.md`. Their design content is sections 3, 4, 5 and 9 here; they are split out as separate files when the subsystem is implemented (Phase 2 and Phase 5), so there is one description to keep right until code exists.
+The brief also names `MODEL_ROUTING.md`, `BUDGET_ENFORCEMENT.md`, `docs/operations/MODEL_PRICING.md` and `docs/testing/COST_TESTING.md`. **As built, read those files instead** (`MODEL_ROUTING.md`, `BUDGET_ENFORCEMENT.md`, `../operations/MODEL_PRICING.md`, `../testing/COST_TESTING.md`): this file is the Phase 0 design and differs from the code where they say so. Their design content is sections 3, 4, 5 and 9 here; they are split out as separate files when the subsystem is implemented (Phase 2 and Phase 5), so there is one description to keep right until code exists.
 
 ## 1. Authority
 

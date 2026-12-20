@@ -34,6 +34,12 @@ class Scripted(MockChatModel):
 
 
 class Refused(Exception):
+    """This provider does not accept our key: another one may."""
+
+    status_code = 401
+
+
+class Malformed(Exception):
     status_code = 400
 
 
@@ -69,6 +75,33 @@ def test_an_error_that_a_retry_cannot_fix_goes_straight_to_the_next_model() -> N
     _, attempts, _ = ask(Router({"p": [("a", first), ("b", Scripted())]}, backoff=0))
     assert attempts == [("a", False), ("b", True)]
     assert not transient(Refused()) and transient(TimeoutError())
+
+
+class Limited(Exception):
+    status_code = 429
+
+
+def test_a_rate_limit_is_waited_out_longer_than_a_dropped_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    waited: list[float] = []
+
+    async def record(seconds: float) -> None:
+        waited.append(seconds)
+
+    monkeypatch.setattr("agent_platform.models.router.asyncio.sleep", record)
+    ask(Router({"p": [("a", Scripted(script=[Limited(), Limited()]))]}, backoff=0.2))
+    ask(Router({"p": [("a", Scripted(script=[ConnectionError(), ConnectionError()]))]}, backoff=0.2))
+    ask(Router({"p": [("a", Scripted(script=[Limited()] * 2))]}, backoff=4))
+    assert waited == [2, 4, 0.2, 0.4, 10, 10]
+
+
+def test_cost_13_a_request_refused_as_invalid_is_not_sent_to_another_model() -> None:
+    first, second = Scripted(script=[Malformed()]), Scripted()
+    router = Router({"p": [("a", first), ("b", second)]}, backoff=0, trip_after=1)
+    with pytest.raises(ModelUnavailable):
+        ask(router)
+    assert (first.calls, second.calls) == (1, 0)
+    # and the model is not rested for it: the fault was the request's
+    assert ask(router)[1] == [("a", True)]
 
 
 def test_nothing_is_retried_after_text_was_shown() -> None:

@@ -183,7 +183,8 @@ def test_erasing_a_conversation_erases_its_episode(stack: Any) -> None:
     stack(work)
 
 
-@pytest.fixture(scope="module")
+# Not for the whole module: a live app sweeps, and would take the work of the tests that sweep themselves
+@pytest.fixture
 def call(
     settings: Any, seeded: None, key: rsa.RSAPrivateKey, token: Callable[..., str]
 ) -> Iterator[Callable[..., Any]]:

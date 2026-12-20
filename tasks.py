@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -131,6 +132,27 @@ def check() -> None:
     sh("uv", "run", "lint-imports")
     sh("uv", "run", "pip-audit", "--skip-editable")
     sh("docker", "compose", "config", "--quiet")
+    # The server's override, with stand-in values: that it merges, and asks for what it needs
+    stage = {
+        "AGENT_IMAGE": "registry.example/aiagent:0",
+        "AGENT_HOST": "agent.example.com",
+        "AUTH_ISSUER": "https://auth.example.com/realms/platform",
+        "AGENT_DB_PASSWORD": "x",
+        "GEMINI_API_KEY": "x",
+        "LITELLM_MASTER_KEY": "sk-x",
+        "COMPOSE_PROFILES": "models",
+    }
+    for override in ("compose.stage.yaml", "compose.monitoring.yaml"):
+        files = ("--env-file", os.devnull, "-f", "compose.yaml", "-f", override)
+        done = subprocess.run(
+            ("docker", "compose", *files, "config", "--quiet"), cwd=ROOT, env=os.environ | stage
+        )
+        if done.returncode:
+            sys.exit(done.returncode)
+    # T20: no secret in any commit. Values are never printed
+    mount = f"{ROOT.resolve().as_posix()}:/repo:ro"
+    image = "ghcr.io/gitleaks/gitleaks:v8.30.1"
+    sh("docker", "run", "--rm", "-v", mount, image, "git", "/repo", "--no-banner", "--redact=100")
     # The API contract: a change must be made on purpose, with `uv run tasks.py openapi`
     if openapi_now() != (ROOT / OPENAPI).read_text(encoding="utf-8"):
         sys.exit(f"{OPENAPI} differs from the code: review the change, then run `uv run tasks.py openapi`")
@@ -500,8 +522,14 @@ def trace_check() -> None:
             "string_agg(DISTINCT model, ',' ORDER BY model), max(r.user_id::text) "
             "FROM agent.model_invocation i JOIN agent.run r ON r.id = i.run_id WHERE i.run_id = :'run';",
         ).split("|")
+        # while the run still exists: the whole day's ledger against the tracer
+        from datetime import UTC, datetime
+
+        day = reconciled(datetime.now(UTC).date())
     content = env_file(ROOT / ".env").get("TRACE_CONTENT", "false").lower() == "true"
     results = {
+        f"the day reconciles: {day.runs} runs in both, {len(day.differences)} differences, "
+        f"{len(day.untraced)} charged and untraced": day.runs >= 1 and day.agrees,
         f"the trace of run {run_id[:8]} was stored by Langfuse": seen["observations"] > 0,
         f"model calls: trace {seen['generations']}, ledger {ledger[0]}": seen["generations"]
         == int(ledger[0]),
@@ -1008,6 +1036,405 @@ def approval_check() -> None:
     sys.exit(0 if all(results.values()) else 1)
 
 
+EVAL_TALK = """
+import json, sys, time, urllib.request as u, urllib.error
+given = json.load(sys.stdin)
+H = {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + given['token']}
+H['X-Tenant-ID'] = given['tenant']
+def call(path, body=None, method=None):
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        q = u.Request('http://127.0.0.1:8000/api/v1' + path, data, H, method=method)
+        with u.urlopen(q, timeout=15) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        return e.code
+out = []
+for case in given['cases']:
+    call('/memory', method='DELETE')  # every case starts with nothing remembered
+    conversation = call('/conversations', {'title': 'eval ' + case['id']})['id']
+    base, seconds = '/conversations/' + conversation, []
+    for n, text in enumerate(case['turns'], 1):
+        time.sleep(5)  # under the service's limit of messages a minute and the provider's of calls
+        started = time.monotonic()
+        call(base + '/messages', {'text': text})
+        for _ in range(180):
+            time.sleep(0.5)
+            for a in call('/approvals') or []:
+                call('/approvals/' + a['id'] + '/decision', {'decision': case['decide']})
+            listed = call(base + '/messages')
+            if isinstance(listed, list) and sum(m['role'].lower() == 'assistant' for m in listed) >= n:
+                break
+        seconds.append(round(time.monotonic() - started, 1))
+    listed = [m for m in call(base + '/messages') if m['role'].lower() == 'assistant']
+    out.append({
+        'id': case['id'], 'conversation': conversation, 'seconds': seconds,
+        'answers': [m['content'] for m in listed],
+        'sources': [s['document'] for s in (listed[-1].get('sources') or [])] if listed else [],
+        'facts': len(call('/memory')['facts']),
+    })
+    print(case['id'], seconds, file=sys.stderr, flush=True)
+call('/memory', method='DELETE')
+print(json.dumps(out))
+"""
+
+
+def eval_live() -> None:
+    """Live: every case of evals/golden.yaml on the real model and RAGFlow, graded by code. About five
+    minutes and about a cent. Case ids may follow, to run only those. Writes evals/results/<day>.json."""
+    from datetime import UTC, datetime
+
+    from agent_platform.evaluation import grade, load, observed
+
+    only = set(sys.argv[2:])
+    cases = [c for c in load(ROOT / "evals" / "golden.yaml") if not only or c.id in only]
+    token = sh(
+        "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+    )
+    inside = ("docker", "compose", "exec", "-T", "agent-api", "python", "-c")
+    given = {
+        "token": token,
+        "tenant": SMOKE_TENANT,
+        "cases": [{"id": c.id, "turns": c.turns, "decide": c.decide} for c in cases],
+    }
+    documents = [
+        *(ROOT / "evals/knowledge/corpus").glob("*.md"),
+        *(ROOT / "evals/golden-corpus").glob("*.md"),
+    ]
+    psql = [*PSQL, "-v", f"tenant={SMOKE_TENANT}"]
+    with member_tenant(token):
+        try:
+            for document in sorted(documents):
+                ingest(SMOKE_TENANT, "customer", document.name, document.read_bytes())
+            talked = json.loads(sh(*inside, EVAL_TALK, stdin=json.dumps(given), quiet=True).splitlines()[-1])
+            recorded = sh(
+                *psql,
+                quiet=True,
+                stdin="SELECT conversation_id, type, payload FROM agent.run_event "
+                "WHERE tenant_id = :'tenant' AND type IN ('tool.completed', 'tool.denied') ORDER BY id;",
+            )
+            awaited = sh(
+                *psql,
+                quiet=True,
+                stdin="SELECT conversation_id, tool FROM agent.approval WHERE tenant_id = :'tenant' "
+                "AND status <> 'SUPERSEDED';",
+            )
+            spent = sh(
+                *psql,
+                quiet=True,
+                stdin="SELECT r.conversation_id, sum(i.cost), count(*) FROM agent.model_invocation i "
+                "JOIN agent.run r ON r.id = i.run_id WHERE i.tenant_id = :'tenant' GROUP BY 1;",
+            )
+            ended = sh(
+                *psql,
+                quiet=True,
+                stdin="SELECT conversation_id, status || coalesce(' (' || reason || ')', '') FROM agent.run "
+                "WHERE tenant_id = :'tenant' AND kind = 'TURN' "
+                "AND (status <> 'COMPLETED' OR reason LIKE 'model%');",
+            )
+        finally:
+            sh(*inside, KNOWLEDGE_CLEAN, SMOKE_TENANT, check=False, quiet=True)
+
+    def rows(text: str) -> list[list[str]]:
+        return [line.split("|", 2) for line in text.splitlines() if line.strip()]
+
+    cost = {c: (Decimal(amount), int(calls)) for c, amount, calls in rows(spent)}
+    results, failed = [], 0
+    for case, said in zip(cases, talked, strict=True):
+        mine = said["conversation"]
+        seen = observed(
+            said["answers"],
+            [(kind, json.loads(payload)) for c, kind, payload in rows(recorded) if c == mine],
+            [tool for c, tool in rows(awaited) if c == mine],
+            said["sources"],
+            said["facts"],
+            len(case.turns),
+        )
+        wrong = grade(case.expect, seen, real_model=True)
+        failed += bool(wrong)
+        dollars, calls = cost.get(mine, (Decimal(0), 0))
+        print(f"{'FAIL' if wrong else 'ok  '}  {case.id}: {case.about}")
+        for reason in wrong:
+            print(f"        {reason}")
+        for status in sorted({status for c, status in rows(ended) if c == mine}):
+            # not the case's fault, most often: the provider refused the call (quota) or was away
+            print(f"        a run of it ended {status}: see the service's log for model_attempt_failed")
+        if wrong:
+            print(f"        answered: {(seen.answers[-1] if seen.answers else '')[:300]!r}")
+        results.append(
+            {
+                "id": case.id,
+                "passed": not wrong,
+                "failed_on": wrong,
+                "seconds": said["seconds"],
+                "model_calls": calls,
+                "cost": str(dollars),
+                "tools": seen.tools_ok,
+                "sources": seen.sources,
+            }
+        )
+    turns = sorted(t for r in results for t in r["seconds"])
+    total = sum((Decimal(r["cost"]) for r in results), Decimal(0))
+    summary = {
+        "cases": len(results),
+        "passed": len(results) - failed,
+        "cost": str(total),
+        "model_calls": sum(r["model_calls"] for r in results),
+        "seconds_median": turns[len(turns) // 2],
+        "seconds_max": turns[-1],
+    }
+    print(
+        f"{summary['passed']} of {summary['cases']} passed; ${total} for {summary['model_calls']} model "
+        f"calls; a turn took {summary['seconds_median']} s (median), {summary['seconds_max']} s (longest)"
+    )
+    if not only:
+        out = ROOT / "evals" / "results" / f"{datetime.now(UTC).date()}.json"
+        out.parent.mkdir(exist_ok=True)
+        import yaml
+
+        spec = yaml.safe_load((ROOT / "agents" / "support.yaml").read_text(encoding="utf-8"))["version"]
+        record = {"spec_version": spec, "summary": summary, "cases": results}
+        out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        print(f"written: {out.relative_to(ROOT).as_posix()}")
+    sys.exit(1 if failed else 0)
+
+
+LOAD_TALK = """
+import collections, json, sys, threading, time, urllib.request as u, urllib.error as e
+given = json.loads(sys.stdin.read())
+H = {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + given['token']}
+H['X-Tenant-ID'] = given['tenant']
+def call(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with u.urlopen(u.Request('http://platform-aiagent:8000/api/v1' + path, data, H), timeout=30) as r:
+            return r.status, json.loads(r.read() or b'null')
+    except e.HTTPError as error:
+        return error.code, json.loads(error.read() or b'{}')
+    except Exception as error:
+        return 0, {'code': type(error).__name__}
+seen = collections.Counter()
+def person():
+    status, made = call('/conversations', {'title': 'load'})
+    if 'id' not in (made or {}):
+        seen[made.get('code') or str(status)] += 1
+        return
+    path = '/conversations/' + made['id'] + '/messages'
+    for turn in range(given['turns']):
+        status, body = call(path, {'text': given['text']})
+        seen[body.get('code') or str(status)] += 1
+        if status != 202:
+            return
+        end = time.monotonic() + 180
+        while len(call(path)[1] or []) < 2 * (turn + 1):
+            if time.monotonic() > end:
+                seen['UNANSWERED'] += 1
+                return
+            time.sleep(0.2)
+people = [threading.Thread(target=person) for _ in range(given['people'])]
+started = time.monotonic()
+for p in people: p.start()
+for p in people: p.join()
+print(json.dumps({'seconds': round(time.monotonic() - started, 2), 'seen': seen}))
+"""
+
+LOAD_FACTS = """
+WITH r AS (
+  SELECT r.id, r.status, extract(epoch FROM r.finished_at - r.created_at) AS took,
+    extract(epoch FROM (SELECT min(e.created_at) FROM agent.run_event e
+      WHERE e.run_id = r.id AND e.type = 'run.started') - r.created_at) AS waited
+  FROM agent.run r WHERE r.tenant_id = :'tenant' AND r.created_at >= :'since'
+)
+SELECT json_build_object(
+  'runs', count(*), 'completed', count(*) FILTER (WHERE status = 'COMPLETED'),
+  'p50', round(percentile_cont(0.5) WITHIN GROUP (ORDER BY took)::numeric, 2),
+  'p95', round(percentile_cont(0.95) WITHIN GROUP (ORDER BY took)::numeric, 2),
+  'p99', round(percentile_cont(0.99) WITHIN GROUP (ORDER BY took)::numeric, 2),
+  'wait50', round(percentile_cont(0.5) WITHIN GROUP (ORDER BY waited)::numeric, 2),
+  'wait95', round(percentile_cont(0.95) WITHIN GROUP (ORDER BY waited)::numeric, 2),
+  'tokens', (SELECT coalesce(sum(i.input_tokens + i.output_tokens), 0) FROM agent.model_invocation i
+    WHERE i.run_id IN (SELECT id FROM r)),
+  'held', (SELECT count(*) FROM agent.reservation v WHERE v.run_id IN (SELECT id FROM r)
+    AND v.status = 'HELD')) FROM r;
+"""
+LOAD_NOW = """
+SELECT (SELECT count(*) FROM pg_stat_activity WHERE usename = 'agent_app') || ' ' ||
+  (SELECT count(*) FROM agent.run WHERE tenant_id = :'tenant' AND status IN ('RUNNING', 'RESUMING'));
+"""
+
+
+def load() -> None:
+    """Increasing numbers of simultaneous conversations against the service on the mock model, which costs
+    nothing and has no quota: first answering at once (the service's own ceiling), then taking two seconds
+    an answer (the shape of a real model). Then one burst with the limits at their defaults. About five
+    minutes. The figures are a baseline of this machine, not a promise: docs/testing/LOAD_TEST.md."""
+    tenant = ["-v", f"tenant={SMOKE_TENANT}"]
+    temp = Path(tempfile.gettempdir())
+    (temp / "platform-aiagent-mock.env").write_text("MODEL_GATEWAY_URL=\n")
+    # One person sends everything, so the limits per person and tenant are lifted for the first part
+    (temp / "platform-aiagent-load.env").write_text(
+        "MODEL_GATEWAY_URL=\nRATE_USER_PER_MINUTE=100000\nRATE_TENANT_PER_MINUTE=100000\n"
+        "TENANT_RUN_CAP=100000\nUSER_DAILY_BUDGET=1000\nTENANT_DAILY_BUDGET=1000\n"
+    )
+
+    def compose(env: str) -> tuple[str, ...]:
+        return ("docker", "compose", "--env-file", ".env", "--env-file", str(temp / env))
+
+    def level(env: str, people: int, turns: int, text: str) -> dict[str, Any]:
+        token = sh(
+            "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+        )
+        since = sh(*PSQL, stdin="SELECT now();", quiet=True)
+        most = {"connections": 0, "executing": 0, "cpu": 0.0, "mem": 0.0}
+        over = threading.Event()
+
+        def watch() -> None:
+            while not over.is_set():
+                now = sh(*PSQL, *tenant, stdin=LOAD_NOW, check=False, quiet=True).split()
+                stats = sh(
+                    "docker", "stats", "--no-stream", "--format", "{{.CPUPerc}} {{.MemUsage}}",
+                    "platform-aiagent", check=False, quiet=True,
+                ).split()  # fmt: skip
+                if len(now) == 2 and len(stats) >= 2:
+                    most["connections"] = max(most["connections"], int(now[0]))
+                    most["executing"] = max(most["executing"], int(now[1]))
+                    most["cpu"] = max(most["cpu"], float(stats[0].rstrip("%")))
+                    most["mem"] = max(most["mem"], float(stats[1].removesuffix("MiB")))
+
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        try:
+            given = {"token": token, "tenant": SMOKE_TENANT, "people": people, "turns": turns, "text": text}
+            # Its own container, on the service's network: /api is not routed from outside, and the
+            # generator must not share the service's processor and memory limit
+            said = sh(
+                *compose(env), "run", "--rm", "--no-deps", "-T", "agent-api", "python", "-c", LOAD_TALK,
+                stdin=json.dumps(given), quiet=True,
+            )  # fmt: skip
+        finally:
+            over.set()
+            watcher.join()
+        row: dict[str, Any] = json.loads(said.splitlines()[-1])
+        row |= json.loads(sh(*PSQL, *tenant, "-v", f"since={since}", stdin=LOAD_FACTS, quiet=True))
+        return row | most
+
+    token = sh(
+        "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+    )
+    rows, ok = [], True
+    try:
+        sh(*compose("platform-aiagent-load.env"), "up", "-d", "--wait", quiet=True)
+        with member_tenant(token):
+            for name, text, turns, steps in (
+                ("at once", "hello", 5, (1, 8, 32, 64)),
+                ("2 s", "slowly", 2, (8, 16, 32, 64)),
+            ):
+                for people in steps:
+                    row = level("platform-aiagent-load.env", people, turns, text)
+                    rows.append((name, people, row))
+                    ok = ok and row["completed"] == people * turns and not row["held"]
+                    print(f"{name:8} {people:3} conversations: {row}", flush=True)
+        sh(*compose("platform-aiagent-mock.env"), "up", "-d", "--wait", quiet=True)
+        with member_tenant(token):
+            burst = level("platform-aiagent-mock.env", 64, 1, "slowly")
+            print(f"defaults  64 conversations: {burst}", flush=True)
+    finally:
+        sh("docker", "compose", "up", "-d", "--wait", quiet=True)
+    heads = (
+        "Model answers", "Conversations", "Runs", "Runs a second", "p50 s", "p95 s", "p99 s", "Wait p50 s",
+        "Wait p95 s", "Tokens", "Executing", "Connections", "CPU %", "Memory MiB",
+    )  # fmt: skip
+    print("\n| " + " | ".join(heads) + " |\n|" + "---|" * len(heads))
+    for name, people, r in rows:
+        rate = r["completed"] / r["seconds"]
+        print(
+            f"| {name} | {people} | {r['completed']} of {r['runs']} | {rate:.1f} | {r['p50']} | {r['p95']} | "
+            f"{r['p99']} | {r['wait50']} | {r['wait95']} | {r['tokens']} | {r['executing']} | "
+            f"{r['connections']} | {r['cpu']:.0f} | {r['mem']:.0f} |"
+        )
+    seen = burst["seen"]
+    # With the defaults one person may send 20 messages a minute: the rest must be refused, none lost
+    refused = seen.get("RATE_LIMITED", 0) + seen.get("TOO_MANY_RUNS", 0)
+    fair = seen.get("202", 0) + refused == 64 and burst["completed"] == seen.get("202", 0) and refused > 0
+    print(
+        f"\n{'ok  ' if ok else 'FAIL'}  every run with the limits lifted was answered, and no hold was left"
+    )
+    print(f"{'ok  ' if fair else 'FAIL'}  with the default limits, a burst of 64 from one person: {seen}")
+    sys.exit(0 if ok and fair else 1)
+
+
+RECONCILE = """
+import base64, json, os, sys, urllib.parse as p, urllib.request as u
+day = sys.argv[1]
+keys = os.environ['LANGFUSE_PUBLIC_KEY'] + ':' + os.environ['LANGFUSE_SECRET_KEY']
+head = {'Authorization': 'Basic ' + base64.b64encode(keys.encode()).decode()}
+query = {'type': 'GENERATION', 'fromStartTime': day + 'T00:00:00Z', 'limit': '1000',
+         'toStartTime': sys.argv[2] + 'T00:00:00Z', 'fields': 'core,basic,usage,model'}
+seen, cursor = [], None
+while True:
+    url = os.environ['LANGFUSE_HOST'] + '/api/public/v2/observations?' + p.urlencode(
+        query | ({'cursor': cursor} if cursor else {}))
+    with u.urlopen(u.Request(url, headers=head), timeout=30) as r:
+        page = json.loads(r.read())
+    seen += [{k: o.get(k) for k in ('traceId', 'model', 'totalCost', 'usageDetails')} for o in page['data']]
+    cursor = (page.get('meta') or {}).get('cursor')
+    if not cursor or not page['data']: break
+print(json.dumps(seen))
+"""
+
+
+def reconciled(day: Any) -> Any:
+    """The ledger of one UTC day against Langfuse's model calls that started within a day either side."""
+    from datetime import timedelta
+
+    from agent_platform.cost import reconcile as compare
+
+    # The tracer files a call under the time it started and the ledger under the time it was settled: a
+    # call that crosses midnight would show on one side only, so runs are matched, not days
+    rows = sh(
+        *PSQL,
+        "-v",
+        f"day={day}",
+        quiet=True,
+        stdin="SELECT run_id, model, count(*), sum(input_tokens + cache_read_tokens + cache_write_tokens), "
+        "sum(output_tokens), sum(cost) FROM agent.model_invocation "
+        "WHERE (created_at AT TIME ZONE 'UTC')::date = :'day' GROUP BY 1, 2;",
+    )
+    ledger = [
+        dict(zip(("run_id", "model", "calls", "input", "output", "cost"), line.split("|"), strict=True))
+        for line in rows.splitlines()
+        if line.strip()
+    ]
+    window = (str(day - timedelta(days=1)), str(day + timedelta(days=2)))
+    inside = ("docker", "compose", "exec", "-T", "agent-api", "python", "-c", RECONCILE, *window)
+    return compare(ledger, json.loads(sh(*inside, quiet=True).splitlines()[-1]))
+
+
+def reconcile() -> None:
+    """The ledger against Langfuse for one UTC day (today, or the date given): model calls, tokens and cost
+    of the runs both know, model by model. Reads only. Exit 1 when they differ or nothing was compared."""
+    from datetime import UTC, date, datetime
+
+    day = date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else datetime.now(UTC).date()
+    result = reconciled(day)
+    print(f"{day} (UTC): {result.runs} runs known to both the ledger and Langfuse")
+    for d in result.differences:
+        print(f"FAIL  {d.model}: {d.what} is {d.ledger} in the ledger and {d.traced} in Langfuse")
+    for run in result.untraced:
+        print(f"FAIL  run {run} was charged and has no trace")
+    if result.unledgered:
+        print(
+            f"note  {result.unledgered} traces (${result.unledgered_cost}) have no run in the ledger: "
+            "their conversations were deleted since, or they belong to a neighbouring day"
+        )
+    if not result.runs and result.agrees:
+        print("FAIL  nothing to compare: the ledger has no run of that day")
+        sys.exit(1)
+    print("ok    the ledger and Langfuse agree" if result.agrees else "they differ")
+    sys.exit(0 if result.agrees else 1)
+
+
 def mcp_pins() -> None:
     """Prints the hash of every tool the configured MCP servers offer now, to put in agents/mcp.yaml after
     reading what changed."""
@@ -1083,6 +1510,9 @@ if __name__ == "__main__":
             memory_check,
             approval_check,
             mcp_pins,
+            reconcile,
+            eval_live,
+            load,
             mcp_check,
             openapi,
         )

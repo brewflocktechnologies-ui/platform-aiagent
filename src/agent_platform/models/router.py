@@ -61,6 +61,13 @@ def transient(error: Exception) -> bool:
     )
 
 
+def our_fault(error: Exception) -> bool:
+    """The request itself is wrong (malformed, too large, unprocessable): another model would be sent the
+    same request and charged for the same refusal. A key or a model one provider does not accept (401,
+    403, 404) is that provider's, and the next model may still answer."""
+    return getattr(error, "status_code", None) in (400, 413, 422)
+
+
 class Router:
     def __init__(
         self,
@@ -123,6 +130,8 @@ class Router:
                     )
                     traced.end(error=type(error).__name__, **_ledger(billed))
                     log.warning("model_attempt_failed", model=name, error=type(error).__name__)
+                    if our_fault(error):  # no fallback, and not held against the model
+                        raise ModelUnavailable("the request was refused as invalid") from error
                     self._failures[name] = self._failures.get(name, 0) + 1
                     if self._failures[name] >= self._trip_after:
                         self._resting_until[name] = time.monotonic() + self._cooldown
@@ -131,7 +140,10 @@ class Router:
                         raise ModelUnavailable("failed after output was shown") from error
                     if not transient(error) or retry == self._retries:
                         break  # the next model of the chain
-                    await asyncio.sleep(self._backoff * 2**retry)
+                    # A rate limit does not clear in a fraction of a second: ten times the usual wait
+                    # (2 s, then 4 s, with the defaults), and never more than ten seconds
+                    slow = 10 if getattr(error, "status_code", None) == 429 else 1
+                    await asyncio.sleep(min(self._backoff * slow * 2**retry, 10))
                     continue
                 self._failures[name] = 0
                 spent = int((time.monotonic() - started) * 1000)

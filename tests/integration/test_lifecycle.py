@@ -4,14 +4,16 @@ killed process is a claim that nobody renews, which is all the database ever see
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 import pytest
 from psycopg import OperationalError
 
-from agent_platform.persistence import conversations, runs
+from agent_platform.persistence import conversations, ledger, runs
 from agent_platform.persistence.db import Pool, Principal, tenant_transaction
+from agent_platform.persistence.ledger import EPOCH, Limit
 from agent_platform.persistence.runs import Claim, ConversationBusy, LeaseLost, TooManyRuns
 from agent_platform.runtime.lifecycle import Body, Outcome, Runs, Segment
 from tests.integration.conftest import ALICE, A, run, wipe
@@ -146,6 +148,96 @@ def test_two_executors_one_run(db: Any) -> None:
         ]
         assert len(await fetch(pool, "SELECT 1 FROM agent.message WHERE run_id = %s", run_id)) == 2
         assert await work_rows(pool, run_id) == 0
+
+    db(work)
+
+
+def test_messages_arriving_together_do_not_pass_the_limit_of_runs_an_instance_executes(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        gate = asyncio.Event()
+        executor = Runs(pool, "live", gated(gate), max_active=2)
+        waiting = [await new_run(pool) for _ in range(5)]
+
+        took = await asyncio.gather(*(executor.kick(A, run_id) for run_id in waiting))
+        assert sum(took) == 2 and len(executor._tasks) == 2
+        await executor.sweep_once()  # full: the sweep takes none either
+        assert len(executor._tasks) == 2
+
+        gate.set()
+        for _ in range(5):  # the others are taken as room appears, and none is lost
+            await executor.idle()
+            await executor.sweep_once()
+        await executor.idle()
+        assert [await status(pool, run_id) for run_id in waiting] == ["COMPLETED"] * 5
+
+    db(work)
+
+
+def test_a_waiting_run_is_taken_when_a_run_ends_and_before_a_message_that_came_later(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        gate = asyncio.Event()
+        executor = Runs(pool, "live", gated(gate), max_active=1, sweep_every=60)
+        executor.start_sweeping()
+        first, second = await new_run(pool), await new_run(pool)
+        assert await executor.kick(A, first) and not await executor.kick(A, second)
+
+        gate.set()  # the first ends; no sweep is due for a minute, and the second must not wait for it
+        async with asyncio.timeout(10):
+            while await status(pool, first) != "COMPLETED":  # noqa: ASYNC110  the state is in the database
+                await asyncio.sleep(0.02)
+            # a message arriving now, with the slot free or about to be: it does not pass the second
+            third = await new_run(pool)
+            await executor.kick(A, third)
+            while {await status(pool, second), await status(pool, third)} != {"COMPLETED"}:  # noqa: ASYNC110  the state is in the database
+                await asyncio.sleep(0.02)
+        started = await fetch(
+            pool,
+            "SELECT run_id FROM agent.run_event WHERE type = 'run.started' AND run_id = ANY(%s) "
+            "ORDER BY created_at",
+            [second, third],
+        )
+        assert [row["run_id"] for row in started] == [second, third]
+        await executor.shutdown()
+
+    db(work)
+
+
+def test_the_sweep_leaves_a_run_somebody_is_working_on_and_does_not_wait_for_it(db: Any) -> None:
+    async def work(pool: Pool) -> None:
+        executor = Runs(pool, "live", gated(asyncio.Event()))
+        run_id = await new_run(pool)  # queued, its work row due
+        async with tenant_transaction(pool, A) as conn:
+            # what a pause, a decision or a claim holds while it writes the run's work row
+            await conn.execute("SELECT 1 FROM agent.run WHERE id = %s FOR UPDATE", (run_id,))
+            async with asyncio.timeout(5):  # locking the row first and then waiting for the run deadlocks
+                assert await executor.sweep_once() == 0
+        assert await work_rows(pool, run_id) == 1 and await status(pool, run_id) == "QUEUED"
+        assert await executor.sweep_once() == 1  # free again: taken
+        await executor.shutdown()
+
+    db(work)
+
+
+def test_the_sweep_does_not_wait_for_the_run_of_a_hold_it_would_reap(db: Any) -> None:
+    """The other half of the same rule: an executor settling a hold holds the run and then deletes the
+    hold's reap row, so a sweep must not hold that row while it writes the run."""
+
+    async def work(pool: Pool) -> None:
+        # No room for runs: the sweep leaves the run's own recovery row alone and this is about the hold
+        executor = Runs(pool, "live", gated(asyncio.Event()), max_active=0)
+        run_id = await new_run(pool)
+        async with tenant_transaction(pool, A) as conn:
+            held, _ = await ledger.reserve(
+                conn, A, run_id, 1, Decimal("0.01"), [Limit("RUN", run_id, EPOCH, Decimal(1))], 0
+            )
+        async with tenant_transaction(pool, A) as conn:
+            await conn.execute("SELECT 1 FROM agent.run WHERE id = %s FOR UPDATE", (run_id,))
+            async with asyncio.timeout(5):  # reaping it here would wait for this lock for ever
+                assert await executor.sweep_once() == 0
+        assert await fetch(pool, "SELECT 1 FROM agent.reservation WHERE id = %s AND status = 'HELD'", held)
+        await executor.sweep_once()  # free again: charged in full and flagged
+        assert await fetch(pool, "SELECT 1 FROM agent.reservation WHERE id = %s AND status = 'REAPED'", held)
+        await executor.shutdown()
 
     db(work)
 

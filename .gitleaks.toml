@@ -1,0 +1,7 @@
+# Secret scan of this repository's history (`uv run tasks.py check`, T20).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up keys the safety filter's own test feeds it"
+paths = ['''^tests/unit/test_safety\.py$''']

@@ -258,6 +258,7 @@ def test_t24_every_admin_route_refuses_a_member(call: Callable[..., Any]) -> Non
         ("PUT", "/api/v1/admin/tenants/{tenant_id}/budget"): limit,
         ("DELETE", "/api/v1/admin/users/{user_id}/memory"): None,
         ("GET", "/api/v1/admin/audit"): None,
+        ("GET", "/api/v1/admin/costs"): None,
     }
     # the committed description of the API, which `tasks.py check` holds equal to the code
     described = json.loads(Path("docs/api/openapi.json").read_text(encoding="utf-8"))["paths"]
@@ -289,3 +290,21 @@ def test_t20_what_people_write_and_their_tokens_stay_out_of_the_logs(
     logged = json.dumps(lines, default=str)
     assert len(lines) >= 4  # the service did log these requests
     assert "HERON-5518" not in logged and "eyJ" not in logged and "Bearer" not in logged
+
+
+def test_an_administrator_reads_what_the_tenant_spent(call: Callable[..., Any], no_budgets: None) -> None:
+    assert answer_to(call, "hello")[0] == "Mock answer to: hello"
+    assert call("GET", "/admin/costs", "alice", A).status_code == 403
+    assert call("GET", "/admin/costs?days=0", "olga", A).status_code == 400
+    costs = call("GET", "/admin/costs?days=2", "olga", A).json()
+    assert costs["days"] == 2 and costs["hard_limit"] == "50"
+    assert {(row["model"], row["status"]) for row in costs["by_day"]} == {("mock", "OK")}
+    assert str(ALICE) in [row["user_id"] for row in costs["by_person"]]
+    spent, projected = Decimal(costs["spent_today"]), Decimal(costs["projected_today"])
+    assert 0 < spent <= projected and costs["over_limit_projected"] is False
+    # one dollar a day allowed and a rate that ends above it: said before it happens
+    limit = {"hard_limit": format(spent * 2, "f")}
+    path = f"/admin/tenants/{A}/budget"
+    assert call("PUT", path, "root", A, json=limit, claims=PLATFORM_ADMIN).status_code == 204
+    again = call("GET", "/admin/costs", "olga", A).json()
+    assert again["over_limit_projected"] is (Decimal(again["projected_today"]) > spent * 2)

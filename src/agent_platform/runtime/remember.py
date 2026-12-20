@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_platform.persistence import memory
-from agent_platform.safety import SECRETS
+from agent_platform.safety import RULE, SECRETS
 from agent_platform.tools.registry import Tool
 
 NAME = "memory_write"
@@ -29,6 +29,8 @@ def write_tool(tenant_id: UUID, user_id: UUID) -> Tool:
         # A secret in the person's message was masked before the model read it: the mask is no fact
         if SECRETS.search(fact.value) or "[removed]" in fact.value:
             return "Not saved: it looks like a secret, and secrets are not remembered."
+        if RULE.search(fact.value) or RULE.search(fact.key.replace("_", " ")):
+            return "Not saved: a fact says something about the person, not how the assistant should behave."
         await memory.write_fact(conn, tenant_id, user_id, fact.key, fact.value, by=str(user_id))
         return f"Saved: {fact.key} = {fact.value}\nThe person has confirmed it. It is done: tell them so."
 

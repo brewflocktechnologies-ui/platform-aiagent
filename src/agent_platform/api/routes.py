@@ -4,6 +4,7 @@ import hashlib
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID
@@ -373,6 +374,64 @@ class Budgets(BaseModel):
     user: LimitInEffect
     spent_today: Money
     on_hold: Money
+
+
+class Used(BaseModel):
+    day: date
+    model: str
+    status: str
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cost: Money
+
+
+class UsedBy(BaseModel):
+    user_id: UUID
+    runs: int
+    calls: int
+    cost: Money
+
+
+class Costs(BaseModel):
+    """What the tenant's model calls cost. `projected_today` is today's spending carried to the end of the
+    UTC day at the same rate: arithmetic, not a forecast."""
+
+    days: int
+    by_day: list[Used]
+    by_person: list[UsedBy]
+    spent_today: Money
+    projected_today: Money
+    hard_limit: Money
+    over_limit_projected: bool
+
+
+@api.get("/admin/costs")
+async def read_costs(
+    request: Request,
+    who: Annotated[Caller, Depends(caller)],
+    days: Annotated[int, Query(ge=1, le=90)] = 7,
+) -> Costs:
+    """Model calls of the last days, per day, model and outcome, and per person; today against the limit."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, p):
+        by_day, by_person = await ledger.report(conn, p.tenant_id, days)
+        spent, _ = await ledger.used_today(conn, p.tenant_id)
+        own = await ledger.limits(conn, p.tenant_id, None)
+    hard = own.get("TENANT", (None, request.app.state.settings.tenant_daily_budget))[1]
+    now = datetime.now(UTC)
+    # ponytail: in the first hour the rate is taken over a whole hour, or one early call projects a fortune
+    elapsed = max(now.hour * 3600 + now.minute * 60 + now.second, 3600)
+    projected = (spent * 86400 / elapsed).quantize(Decimal("0.00000001"))
+    return Costs(
+        days=days,
+        by_day=[Used.model_validate(row) for row in by_day],
+        by_person=[UsedBy.model_validate(row) for row in by_person],
+        spent_today=spent,
+        projected_today=projected,
+        hard_limit=hard,
+        over_limit_projected=projected > hard,
+    )
 
 
 @api.get("/admin/budgets")

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 from uuid import UUID
 
+from agent_platform.observability import metrics
 from agent_platform.observability.logging import log
 from agent_platform.persistence import idempotency, ledger, memory, runs
 from agent_platform.persistence.db import Conn, Pool, Unavailable, tenant_transaction
@@ -79,6 +80,15 @@ class Runs:
         self._lease, self._heartbeat, self._max_recoveries = lease, heartbeat, max_recoveries
         self._max_active, self._sweep_every = max_active, sweep_every
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
+        # Runs being claimed right now. Counted with the executing ones: between the check for room and
+        # the claim there is a wait, and messages arriving together would otherwise all find room
+        self._taking = 0
+        # Runs are waiting for room here. While they are, a new message does not take a freed slot ahead of
+        # them: the sweep takes due runs oldest first, and is woken the moment a run ends.
+        # ponytail: known per instance. A run queued because another instance was full can still be
+        # passed here until a sweep sees it; a count of due rows in the database if that ever matters
+        self._waiting = False
+        self._wake = asyncio.Event()
         self._sweeper: asyncio.Task[None] | None = None
 
     # --- finding and taking work ---------------------------------------------------------------------
@@ -86,35 +96,66 @@ class Runs:
     async def kick(self, tenant_id: UUID, run_id: UUID) -> bool:
         """Try to execute a run now instead of waiting for the sweep. Safe to call from anywhere: the claim
         decides who executes."""
-        if len(self._tasks) >= self._max_active:
-            return False  # its RECOVER row is due; the sweep of some instance takes it
-        async with tenant_transaction(self._pool, tenant_id) as conn:
-            mine = await runs.claim(conn, tenant_id, run_id, self._instance, self._lease)
-        if mine is not None:
-            self._spawn(mine)
+        if self._waiting or self._full():
+            self._waiting = True
+            self._wake.set()
+            return False  # its RECOVER row is due; the sweep of some instance takes it, oldest first
+        self._taking += 1
+        try:
+            async with tenant_transaction(self._pool, tenant_id) as conn:
+                mine = await runs.claim(conn, tenant_id, run_id, self._instance, self._lease)
+            if mine is not None:
+                self._spawn(mine)
+        finally:
+            self._taking -= 1
         return mine is not None
+
+    def _full(self) -> bool:
+        return len(self._tasks) + self._taking >= self._max_active
 
     async def sweep_once(self) -> int:
         """Claim due work and do it. Several instances may sweep at once."""
         done = 0
-        for work in await runs.due_work(self._pool, 20, len(self._tasks) < self._max_active):
+        due = await runs.due_work(self._pool, 20, not self._full())
+        for work in due:
             try:
                 done += await self._do(work)
             except Exception:
                 # One row that cannot be done must not stop the rows behind it
+                metrics.WORK_FAILED.labels(kind=work.kind).inc()
                 log.exception("work_failed", kind=work.kind, work_id=str(work.id))
+        if len(due) < 20 and not self._full():
+            self._waiting = False  # everything due was looked at and there is still room
         return done
 
     async def _do(self, work: runs.Work) -> int:
-        mine = None
-        async with tenant_transaction(self._pool, work.tenant_id) as conn:
-            if not await runs.lock_work(conn, work):
-                return 0
-            if work.kind == "RECOVER":
-                if len(self._tasks) >= self._max_active:
+        if work.kind != "RECOVER":
+            return await self._other(work)
+        if self._full():
+            return 0
+        self._taking += 1
+        try:
+            async with tenant_transaction(self._pool, work.tenant_id) as conn:
+                if not await runs.lock_run_behind(conn, work):
+                    return 0
+                if not await runs.lock_work(conn, work):
                     return 0
                 mine = await runs.recover(conn, work, self._instance, self._lease)
-            elif work.kind == "APPROVAL_EXPIRY":
+            if mine is not None:
+                self._spawn(mine)
+        finally:
+            self._taking -= 1
+        return 1
+
+    async def _other(self, work: runs.Work) -> int:
+        async with tenant_transaction(self._pool, work.tenant_id) as conn:
+            # The run the work belongs to first, then the row: reaping a hold and expiring an approval both
+            # write the run, and an executor holding the run writes these rows (runs.lock_run_behind)
+            if not await runs.lock_run_behind(conn, work):
+                return 0
+            if not await runs.lock_work(conn, work):
+                return 0
+            if work.kind == "APPROVAL_EXPIRY":
                 await runs.expire(conn, work)
             elif work.kind == "RESERVATION_REAP":
                 await ledger.reap(conn, work.tenant_id, work.ref_id)
@@ -129,8 +170,6 @@ class Runs:
                     log.info("housekeeping", expired=gone, closed=len(queued))
             else:
                 return 0  # kinds of later phases
-        if mine is not None:
-            self._spawn(mine)
         return 1
 
     def start_sweeping(self) -> None:
@@ -140,7 +179,12 @@ class Runs:
                     await self.sweep_once()
                 except Exception:
                     log.exception("sweep_failed")
-                await asyncio.sleep(self._sweep_every)
+                try:  # the next sweep: after the usual pause, or at once when a run ended or one waits
+                    async with asyncio.timeout(self._sweep_every):
+                        await self._wake.wait()
+                except TimeoutError:
+                    pass
+                self._wake.clear()
 
         self._sweeper = asyncio.create_task(loop())
 
@@ -161,7 +205,14 @@ class Runs:
     def _spawn(self, mine: Claim) -> None:
         task = asyncio.create_task(self._execute(mine))
         self._tasks[mine.run_id] = task
-        task.add_done_callback(lambda _t: self._tasks.pop(mine.run_id, None))
+        metrics.EXECUTING.set(len(self._tasks))
+
+        def ended(_task: asyncio.Task[None]) -> None:
+            self._tasks.pop(mine.run_id, None)
+            metrics.EXECUTING.set(len(self._tasks))
+            self._wake.set()
+
+        task.add_done_callback(ended)
 
     async def _execute(self, mine: Claim) -> None:
         segment = Segment(self._pool, mine)
@@ -231,6 +282,11 @@ class Runs:
         async def emit(conn: Conn, kind: str, payload: dict[str, Any]) -> None:
             await runs.emit(conn, mine.tenant_id, mine.conversation_id, mine.run_id, kind, payload)
 
+        # A run that pauses has not ended, and is concluded again when it resumes: only what ends is
+        # counted. One asked to stop while it was pausing ends here, cancelled
+        ended = outcome.kind if outcome.kind != "paused" else None
+        if outcome.kind == "paused" and segment.cancel_requested:
+            ended = "cancelled"
         async with segment.write() as conn:
             if outcome.kind == "paused" and segment.cancel_requested:
                 # Asked to stop while it was reaching the approval: it must not sit waiting for a day
@@ -255,3 +311,5 @@ class Runs:
             else:
                 await emit(conn, "run.failed", {"reason": outcome.reason})
                 await runs.finish(conn, mine, "FAILED", outcome.reason, spent_ms)
+        if ended:  # after the write: what is counted is what was recorded
+            metrics.RUNS.labels(outcome=ended).inc()

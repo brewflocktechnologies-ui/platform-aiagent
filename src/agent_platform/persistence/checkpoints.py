@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -49,13 +50,21 @@ def create_pool(settings: Settings, size: int) -> Pool:
     )
 
 
+def strict() -> JsonPlusSerializer:
+    """Reads a stored checkpoint as data (T6). The library's default rebuilds an object of any importable
+    class a row names, which runs that class's code: a row somebody altered would choose what runs. With no
+    extra modules allowed, only the library's own short list (messages among them) is rebuilt, anything else
+    comes back as a plain dict; pickle stays off."""
+    return JsonPlusSerializer(allowed_msgpack_modules=None)
+
+
 class _Guarded(AsyncPostgresSaver):
     """Stores a checkpoint only while the claim holds, in one transaction with the proof: an executor that
     lost its run (its event loop stalled past the lease, say) cannot write into the thread of the one that
     took over. The shared lock makes a takeover wait for a write in flight, and the write after it fail."""
 
     def __init__(self, conn: Conn, claim: Claim) -> None:
-        super().__init__(conn)
+        super().__init__(conn, serde=strict())
         self._own, self._claim, self._gate = conn, claim, asyncio.Lock()
 
     @asynccontextmanager
@@ -88,4 +97,4 @@ async def checkpointer(
     claim; without one the saver is for reading."""
     async with pool.connection() as conn:
         await conn.execute("SELECT set_config('app.tenant_id', %s, false)", (str(tenant_id),))
-        yield _Guarded(conn, claim) if claim else AsyncPostgresSaver(conn)
+        yield _Guarded(conn, claim) if claim else AsyncPostgresSaver(conn, serde=strict())

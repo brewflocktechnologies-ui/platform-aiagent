@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str | None = None
     trace_content: bool = False
+    # The platform's collector (ADR-0002), for example http://alloy:4318/v1/traces. It receives the spans
+    # Langfuse makes, so without Langfuse's keys it receives nothing
+    otlp_traces_endpoint: str | None = None
+    # Where Prometheus scrapes this instance. 0: nothing is served
+    metrics_port: int = 0
     user_daily_budget: Decimal = Decimal(5)
     tenant_daily_budget: Decimal = Decimal(50)
 
@@ -65,4 +70,8 @@ class Settings(BaseSettings):
         # The keys may be fetched over the internal network; the issuer people sign in at must be https
         if self.environment != "local" and not self.auth_issuer.startswith("https://"):
             raise ValueError("AUTH_ISSUER must be https outside ENVIRONMENT=local")
+        # Without a gateway the mock model answers: right for tests and a developer's machine, and never
+        # for people. A server that lost the setting must not start and answer "Mock answer to: ..."
+        if self.environment != "local" and not (self.model_gateway_url and self.model_gateway_key):
+            raise ValueError("MODEL_GATEWAY_URL and MODEL_GATEWAY_KEY are required outside ENVIRONMENT=local")
         return self

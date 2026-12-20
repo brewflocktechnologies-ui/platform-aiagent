@@ -1,5 +1,6 @@
 """Prices and arithmetic, nothing else: no database, no model. Money is Decimal, in US dollars."""
 
+import hashlib
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -67,4 +68,77 @@ def normalise(usage: dict[str, Any] | None) -> Usage | None:
     read, written = int(details.get("cache_read") or 0), int(details.get("cache_creation") or 0)
     return Usage(
         max(int(usage["input_tokens"]) - read - written, 0), int(usage["output_tokens"]), read, written
+    )
+
+
+# --- the ledger against what the tracer saw (ADR-0013, 14) ------------------------------------------
+
+
+def trace_of(run_id: str) -> str:
+    """The trace a run is recorded under: what the tracing library derives from the run's id as a seed."""
+    return hashlib.sha256(run_id.encode()).digest()[:16].hex()
+
+
+@dataclass(frozen=True)
+class Difference:
+    model: str
+    what: str  # calls, input, output or cost
+    ledger: Decimal
+    traced: Decimal
+
+
+@dataclass(frozen=True)
+class Reconciled:
+    runs: int  # in both
+    differences: list[Difference]
+    untraced: list[str]  # runs the ledger charged and the tracer never saw
+    unledgered: int  # traces with model calls and no run in the ledger: deleted since, or not ours
+    unledgered_cost: Decimal
+
+    @property
+    def agrees(self) -> bool:
+        return not self.differences and not self.untraced
+
+
+def reconcile(ledger: list[dict[str, Any]], traced: list[dict[str, Any]]) -> Reconciled:
+    """Compares, model by model, the calls of the runs both sides know. `ledger`: one row per run and model
+    (run_id, model, calls, input, output, cost), failed attempts included. `traced`: the tracer's model
+    calls (traceId, model, totalCost, usageDetails). Cost may differ by less than a millionth of a dollar
+    a call: the tracer keeps it as a float."""
+    ours: dict[str, str] = {trace_of(str(row["run_id"])): str(row["run_id"]) for row in ledger}
+    seen = {str(o["traceId"]) for o in traced}
+    both = {trace for trace in ours if trace in seen}
+    zero = {"calls": Decimal(0), "input": Decimal(0), "output": Decimal(0), "cost": Decimal(0)}
+    left: dict[str, dict[str, Decimal]] = {}
+    right: dict[str, dict[str, Decimal]] = {}
+    for row in ledger:
+        if trace_of(str(row["run_id"])) in both:
+            sums = left.setdefault(str(row["model"]), dict(zero))
+            for what in zero:
+                sums[what] += Decimal(str(row[what]))
+    stray = Decimal(0)
+    for o in traced:
+        cost = Decimal(str(o.get("totalCost") or 0))
+        if str(o["traceId"]) not in both:
+            stray += cost
+            continue
+        usage = o.get("usageDetails") or {}
+        sums = right.setdefault(str(o.get("model")), dict(zero))
+        sums["calls"] += 1
+        sums["input"] += Decimal(str(usage.get("input", 0)))
+        sums["output"] += Decimal(str(usage.get("output", 0)))
+        sums["cost"] += cost
+    differences = []
+    for model in sorted(left.keys() | right.keys()):
+        mine, theirs = left.get(model, zero), right.get(model, zero)
+        for what in zero:
+            slack = Decimal("0.000001") * max(mine["calls"], Decimal(1)) if what == "cost" else Decimal(0)
+            if abs(mine[what] - theirs[what]) > slack:
+                differences.append(Difference(model, what, mine[what], theirs[what]))
+    return Reconciled(
+        runs=len(both),
+        differences=differences,
+        untraced=sorted(run for trace, run in ours.items() if trace not in seen),
+        unledgered=len(seen - ours.keys()),
+        unledgered_cost=stray,
     )

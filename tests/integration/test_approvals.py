@@ -59,6 +59,15 @@ def asked_to_remember(call: Callable[..., Any]) -> tuple[str, dict[str, Any]]:
     )
     assert sent.status_code == 202
     (approval,) = until(lambda: call("GET", "/approvals", "alice", A).json(), "the approval")
+    # The approval is written one transaction before the run parks on it. Until it has, the run is RUNNING
+    # and a cancel is only asked for, not done (`runs.cancel`), which is not the state these tests are about:
+    # the pause racing a decision is tested in test_lifecycle.py
+    until(
+        lambda: admin(
+            f"SELECT 1 FROM agent.run WHERE id = '{approval['run_id']}' AND status = 'WAITING_APPROVAL'"
+        ),
+        "the run to stop at the approval",
+    )
     return conversation, approval
 
 

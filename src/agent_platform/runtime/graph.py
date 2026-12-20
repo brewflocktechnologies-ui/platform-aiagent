@@ -23,9 +23,9 @@ from langgraph.types import interrupt
 from agent_platform.cost import Prices, Unpriced
 from agent_platform.models.metering import Meter
 from agent_platform.models.router import ModelUnavailable, Router
-from agent_platform.observability import tracing
+from agent_platform.observability import metrics, tracing
 from agent_platform.observability.logging import log
-from agent_platform.persistence import conversations, memory, runs
+from agent_platform.persistence import conversations, ledger, memory, runs
 from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.ledger import BudgetExceeded
 from agent_platform.runtime import prompts
@@ -59,6 +59,8 @@ class State(TypedDict, total=False):
     summary: str
     profile: str
     memory: str
+    # Over a soft limit: the rest of the run is answered by the cheapest profile (ADR-0013)
+    thrifty: bool
     passages: list[dict[str, Any]]
     sources: list[dict[str, Any]]
 
@@ -120,6 +122,10 @@ def build(deps: Deps) -> StateGraph[State]:
             past = await memory.episodes(
                 conn, c.tenant_id, c.user_id, spec.memory.recall_episodes, besides=c.conversation_id
             )
+            over = await ledger.over_soft(conn, c.tenant_id, c.user_id)
+        thrifty = bool(over) and spec.profile != spec.triage_profile
+        if thrifty:
+            await segment.emit("model.downgraded", {"scopes": over, "profile": spec.triage_profile})
         remembered = SECRETS.sub(
             "[removed]",
             prompts.remembered(
@@ -128,7 +134,7 @@ def build(deps: Deps) -> StateGraph[State]:
             ),
         )
         if not spec.routing and not older:
-            return {"summary": summary, "memory": remembered}
+            return {"summary": summary, "memory": remembered, "thrifty": thrifty}
         clean = [(role, SECRETS.sub("[removed]", text)[:1500]) for role, text in older]
         prompt = prompts.triage(spec, summary, clean, str(state["messages"][-1].content))
         # Call 0 of the run: the answering calls count from 1
@@ -141,7 +147,7 @@ def build(deps: Deps) -> StateGraph[State]:
             message, _ = await deps.router.stream(spec.triage_profile, prompt, [], 400, unseen, meter)
         except (BudgetExceeded, ModelUnavailable, Unpriced) as error:
             log.warning("triage_skipped", reason=type(error).__name__)
-            return {"summary": summary, "memory": remembered}
+            return {"summary": summary, "memory": remembered, "thrifty": thrifty}
         category, rewritten = prompts.read_triage(message.text, spec)
         if older and rewritten:
             summary = SECRETS.sub("[removed]", rewritten)[:2000]
@@ -152,7 +158,7 @@ def build(deps: Deps) -> StateGraph[State]:
             "task.classified",
             {"category": category, "profile": profile, "summarised": len(older) if rewritten else 0},
         )
-        return {"summary": summary, "profile": profile, "memory": remembered}
+        return {"summary": summary, "profile": profile, "memory": remembered, "thrifty": thrifty}
 
     async def call_model(state: State) -> State:
         await enter("call_model")
@@ -183,10 +189,12 @@ def build(deps: Deps) -> StateGraph[State]:
         if dropped:
             await segment.emit("context.trimmed", {"dropped": dropped, "call": call_no})
         try:
+            profile = spec.triage_profile if state.get("thrifty") else state.get("profile", spec.profile)
             message, attempts = await deps.router.stream(
-                state.get("profile", spec.profile), prompt, tools, limits.max_output_tokens, on_text, meter
+                profile, prompt, tools, limits.max_output_tokens, on_text, meter
             )
         except BudgetExceeded as refused:
+            metrics.REFUSED.labels(scope=refused.scope).inc()
             await segment.emit("budget.warning", {"scope": refused.scope, "hard": True})
             return {"outcome": "limit", "reason": f"budget: {refused.scope.lower()}", "answer": BUDGET}
         except (ModelUnavailable, Unpriced) as error:
@@ -206,6 +214,8 @@ def build(deps: Deps) -> StateGraph[State]:
             "messages": [message],
             "model_calls": call_no,
             "tokens": state.get("tokens", 0) + used,
+            # this call went past a soft limit: the next ones of the run are the cheap ones
+            "thrifty": bool(state.get("thrifty") or meter.warned),
         }
 
     async def tool_policy(state: State) -> State:

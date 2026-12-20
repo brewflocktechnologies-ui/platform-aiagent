@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_platform.models.mock import MockChatModel
 from agent_platform.models.router import Router
 from agent_platform.persistence import ledger
 from agent_platform.persistence.db import Pool, tenant_transaction
@@ -17,7 +18,7 @@ from agent_platform.runtime.agent import Agent
 from agent_platform.runtime.graph import BUDGET
 from agent_platform.runtime.lifecycle import Runs
 from agent_platform.tools.registry import NATIVE
-from tests.integration.conftest import BUDGETS, PRICES, SPEC, A, wipe
+from tests.integration.conftest import ALICE, BUDGETS, PRICES, SPEC, A, B, wipe
 from tests.integration.test_agent import answers, ask
 from tests.integration.test_lifecycle import events, fetch, settle, status
 from tests.unit.test_router import Refused, Scripted
@@ -195,5 +196,68 @@ def test_failed_attempts_are_recorded_and_charged_only_when_the_provider_may_hav
         assert made[0]["cost"] == 0 and made[1]["cost"] > made[2]["cost"] > 0
         spent, reserved = (await balances(pool, "TENANT"))[0]
         assert (spent, reserved) == (made[1]["cost"] + made[2]["cost"], Decimal(0))
+
+    stack(work)
+
+
+def test_cost_12_over_a_soft_limit_the_cheaper_model_answers(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        async with tenant_transaction(pool, A) as conn:
+            assert await ledger.set_limit(conn, A, "TENANT", None, Decimal(0), Decimal(10), "test")
+        two = Router(
+            {
+                "balanced": [("gemini-3.5-flash-lite", MockChatModel())],
+                "economy": [("gemini-3.1-flash-lite", MockChatModel())],
+            }
+        )
+        executor = Runs(pool, "live", agent(NATIVE, router=two))
+
+        async def models(text: str) -> tuple[list[str], list[str]]:
+            run_id = await ask(pool, text)
+            await executor.kick(A, run_id)
+            await executor.idle()
+            assert await status(pool, run_id) == "COMPLETED"
+            rows = await fetch(
+                pool, "SELECT model FROM agent.model_invocation WHERE run_id = %s ORDER BY created_at", run_id
+            )
+            return [r["model"] for r in rows], await events(pool, run_id)
+
+        # Nothing used yet: the first call is the usual model. It crosses the soft limit, so the second
+        # call of the same run is already the cheap one
+        used, seen = await models("what time is it?")
+        assert used == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+        assert "budget.warning" in seen and "model.downgraded" not in seen
+        # The next run starts over the limit: cheap from its first call, and it says so
+        used, seen = await models("hello")
+        assert used == ["gemini-3.1-flash-lite"] and "model.downgraded" in seen
+        # With no soft limit, nothing changes
+        async with tenant_transaction(pool, A) as conn:
+            await ledger.set_limit(conn, A, "TENANT", None, None, Decimal(10), "test")
+        assert (await models("hello"))[0] == ["gemini-3.5-flash-lite"]
+
+    stack(work)
+
+
+def test_cost_16_what_was_used_is_reported_per_tenant_and_person(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent())
+        for text in ("hello", "what time is it?"):
+            await executor.kick(A, await ask(pool, text))
+            await executor.idle()
+        async with tenant_transaction(pool, A) as conn:
+            by_day, by_person = await ledger.report(conn, A, 1)
+            spent, held = await ledger.used_today(conn, A)
+        mine = [row for row in by_person if row["user_id"] == ALICE]
+        assert held == 0 and spent > 0
+        assert [(r["model"], r["status"]) for r in by_day] == [("mock", "OK")]
+        # every dollar of today's balance is a call of a named person (other tests' runs of this tenant
+        # may be in the report too: it is the day's, not this test's)
+        assert len(mine) == 1 and mine[0]["runs"] >= 2 and mine[0]["calls"] >= 3
+        assert sum(r["cost"] for r in by_day) == sum(r["cost"] for r in by_person) >= spent
+        async with tenant_transaction(pool, B) as conn:
+            _, other_people = await ledger.report(conn, B, 1)
+            # asked for the other tenant's rows from inside this one: none
+            assert await ledger.report(conn, A, 1) == ([], [])
+        assert ALICE not in [row["user_id"] for row in other_people]
 
     stack(work)

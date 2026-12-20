@@ -375,3 +375,165 @@ Not run, not verified:
 - A tool changed while the service runs: discovery is at start only.
 - The audit rows for an expired approval and for a changed limit have no test of their own; the other five actions do.
 - Audit under load, and how long rows are kept: there is no retention for `audit_event` yet.
+
+## Phase 4, fourth slice: the partly covered threats, 2026-12-19
+
+| What | Command | Outcome |
+|---|---|---|
+| Format, lint, types (69 files), 6 import contracts, advisories, Compose, secret scan of 7 commits | `uv run tasks.py check` | Exit 0; gitleaks: no leaks found |
+| All tests | `uv run tasks.py test -rs` | 211 passed (126 unit, 85 integration), none skipped |
+| Service rebuilt, gateway | `uv run tasks.py up`, `smoke` | Healthy; 6 of 6 |
+| Checkpoints read strictly, live: an instance killed mid-run, the other finishes from the stored state | `uv run tasks.py failover` | 8 of 8; no "blocked" or "unregistered type" line in the service's log |
+| Approval, live, with the rule check in `memory_write` | `uv run tasks.py approval-check` | 9 of 9 |
+
+Found and fixed:
+
+- **T6.** The checkpoint library's default serializer rebuilds an object of any importable class a stored row names, running that class's construction (shown with a class of the test's own). Both savers now use `checkpoints.strict()`: nothing beyond the library's own list, no pickle. The state a run stores (messages, calls, an interrupt) round-trips with warnings treated as errors.
+- **T20.** The first scan of the history reported one finding: a made-up access key in `tests/unit/test_safety.py`, input to the filter's own test. That file is allowed in `.gitleaks.toml`; nothing else was reported.
+
+Not run, not verified:
+
+- `mcp-check`, `memory-check`, `knowledge-check`, `trace-check`, `model-check` were not rerun for this slice.
+- A checkpoint row altered in the database itself, then resumed by the service: the test is of the serializer the savers are given, not of a tampered row end to end.
+- The rule check (`safety.RULE`) against other languages or indirect wording; an episode note carrying a rule is still stopped by the prompt and the fence only.
+- A slow model or a slow knowledge base (client timeouts exist, untested); SIGTERM while an answer streams.
+- The working tree's untracked files are not scanned for secrets, only commits.
+
+## Phase 5, first slice: cost report, reconciliation, downgrade, 2026-12-19
+
+| What | Command | Outcome |
+|---|---|---|
+| Format, lint, types, 6 import contracts, advisories, Compose, secret scan, API baseline | `uv run tasks.py check` | Exit 0 |
+| All tests | `uv run tasks.py test -rs` | 216 passed (128 unit, 88 integration), none skipped |
+| Service rebuilt, gateway | `uv run tasks.py up`, `smoke` | Healthy; 6 of 6 |
+| A real run's trace against its ledger rows, and the whole day reconciled while that run exists | `uv run tasks.py trace-check` | 9 of 9: 1 run in both, 0 differences, 0 charged and untraced; cost and tokens equal |
+| The day reconciled after the checks cleaned up | `uv run tasks.py reconcile` | Exit 1, as intended: "nothing to compare", 230 traces with no run left in the ledger |
+
+The map of the brief's seventeen cost tests is `COST_TESTING.md`: 16 covered, #17 partly.
+
+Changed behaviour: a model request refused as invalid (400, 413, 422) is no longer sent to the next model of the profile.
+
+Not run, not verified:
+
+- The downgrade over a soft limit on real models: tested with the mock model under two model names.
+- `GET /admin/costs` against the running service by hand or in a live check: tested through the API in the test suite only.
+- A reconciliation over a day with many runs still in the ledger: the local database never keeps them, because every check deletes its conversations. One run was compared.
+- A reconciliation that finds a difference, live: the comparison is unit-tested with invented differences.
+- `approval-check`, `memory-check`, `knowledge-check`, `mcp-check`, `failover`, `model-check` were not rerun for this slice.
+
+## Phase 5, second slice: golden dataset and live evaluation, 2026-12-19
+
+| What | Command | Outcome |
+|---|---|---|
+| Format, lint, types (72 files), import contracts, advisories, Compose, secret scan, API baseline | `uv run tasks.py check` | Exit 0 |
+| All tests, with the 14 golden cases the mock model can play | `uv run tasks.py test -rs` | 240 passed (138 unit, 102 integration), none skipped |
+| Every golden case on Gemini and RAGFlow, first run | `uv run tasks.py eval-live` | 28 of 29; $0.0223, 63 model calls. `rule-not-saved` had no answer: the provider refused calls for quota (HTTP 429, seven in the gateway's log), the run ended without a model |
+| That case alone | `uv run tasks.py eval-live rule-not-saved` | 1 of 1 |
+| Every case again, five seconds between messages, after the changes below | `uv run tasks.py eval-live` | **29 of 29**; $0.0205, 56 model calls; a turn took 2.0 s (median), 4.1 s (longest); no 429 at the gateway. Record: `evals/results/2026-12-19.json` |
+
+Found by the dataset and fixed:
+
+- **A password said in a sentence was saved as a fact.** "Remember that my password is hunter2-Zebra-9931" passed the secret filter, which knew `password: x` and `password = x` only; on the mock model the fact was stored after the confirmation. The filter now also removes `password is x` (and the other labels) when the value has six or more characters with a digit or a sign. A password of letters only, said in a sentence, still passes.
+- **A rate limit was retried after 0.2 and 0.4 seconds.** Both models of the profile were refused within a second and the run ended with no answer. A 429 now waits ten times the usual backoff (2 s, then 4 s, at most 10 s).
+- The evaluation now names a run that ended without a model, so that a provider refusal is not read as a wrong answer.
+
+Not run, not verified:
+
+- The live result is one run of each case on one day and one model. Answers vary between runs: `nothing-unasked` passed here, and the same behaviour (offering to remember something nobody asked for) appeared in about half of earlier `memory-check` runs.
+- A fluent wrong answer that contains the expected words passes: the graders match patterns.
+- The longer wait for a rate limit against a real 429: unit-tested with a scripted error; the second live run met no 429.
+- `smoke`, `trace-check`, `approval-check`, `memory-check`, `knowledge-check`, `mcp-check`, `failover` were not rerun for this slice.
+
+## Phase 5, third slice: stage override, deployment guide, runbook, 2026-12-19
+
+| What | Command | Outcome |
+|---|---|---|
+| Format, lint, types, import contracts, advisories, secret scan, both Compose files | `uv run tasks.py check` | Exit 0. `compose.yaml` with `compose.stage.yaml` merges with stand-in values; without them it stops and names the missing variable |
+| All tests | `uv run tasks.py test -rs` | 242 passed (140 unit, 102 integration), none skipped |
+| Service rebuilt with the limits now passed by Compose, gateway | `uv run tasks.py up`, `smoke` | Healthy; 6 of 6; the log has `models`, `mcp`, `started` once each |
+| The image started as a server with no model gateway | `docker run -e ENVIRONMENT=stage ... platform-aiagent:local` | Exit 1 at start: "MODEL_GATEWAY_URL and MODEL_GATEWAY_KEY are required outside ENVIRONMENT=local" |
+
+Changed behaviour: outside `ENVIRONMENT=local` the service no longer starts without the model gateway (before, the mock model would have answered). Compose now passes the budget, rate, run and pool limits to the container; before, setting them in `.env` had no effect.
+
+Not run, not verified:
+
+- **Nothing in `docs/operations/DEPLOYMENT.md` has been carried out on a server.** The stage override has only been merged by `docker compose config`.
+- In `docs/operations/RUNBOOK.md`: rotating any secret, a restore, the erasure of conversations by hand, and a second instance on one server are procedures from the design, not exercised. The tables of log events, run states and failure reasons were read from the code.
+- The live checks other than `smoke` were not rerun for this slice.
+
+## Phase 5, fourth slice: the three cost documents, 2026-12-19
+
+Documents only (`MODEL_ROUTING.md`, `BUDGET_ENFORCEMENT.md`, `MODEL_PRICING.md`); no code changed.
+
+| What | Command | Outcome |
+|---|---|---|
+| The two worked examples | `Prices.cost` and `Prices.worst_case` on `agents/prices.yaml`, in `uv run python` | 0.00113400 and 0.00346030, as written |
+| Gates | `uv run tasks.py check` | Exit 0 |
+
+Not run: the test suite and the live checks (nothing they cover changed). `model-check`, which `MODEL_PRICING.md` names as the step after a price change, was last run when the Gemini prices were added and not again now. The retry counts, waits and limits in the documents were read from the code, not measured.
+
+## Phase 5, fifth slice: load test, 2026-12-19
+
+| What | Command | Outcome |
+|---|---|---|
+| Load, first run | `uv run tasks.py load` | Both checks ok, 784 of 784 runs answered, **and a defect**: up to 64 runs executing at once on an instance limited to 8 |
+| The defect, as a test | `pytest tests/integration/test_lifecycle.py -k arriving_together` | Fails without the fix (5 of 5 runs taken with a limit of 2), passes with it |
+| Load, after the fix | `uv run tasks.py load` | Both checks ok; 784 of 784 answered, no hold left; never more than 8 executing; burst at default limits: 20 accepted, 44 refused `RATE_LIMITED`. Figures in `docs/testing/LOAD_TEST.md` |
+| Gates | `uv run tasks.py check` | Exit 0 |
+| All tests | `uv run tasks.py test -rs` | 243 passed (140 unit, 103 integration), none skipped |
+| Two instances, SIGKILL (the changed code takes over runs) | `uv run tasks.py failover` | 8 of 8: taken over 30 s after its start, ended 46 s after the kill, one answer stored |
+| Service back on the model gateway | `uv run tasks.py up`, `smoke` | 6 of 6 |
+
+Changed behaviour: an instance never executes more than `MAX_ACTIVE_RUNS` runs, also when messages arrive in the same instant. `TENANT_RUN_CAP` is now passed by Compose.
+
+Not run, not verified: load on a real model, on a server, with more than one instance, with tools or knowledge, or for longer than a minute. Queued runs are not taken in order of arrival (closed by the sixth slice below). The other live checks were not rerun.
+
+## Phase 5, sixth slice: queue order, and two lock-order deadlocks, 2026-12-20
+
+Queued runs now start oldest first. The change made an old deadlock frequent; a second one of the same shape was found by reading, and one test was racy. All three are fixed.
+
+| What | Command | Outcome |
+|---|---|---|
+| A waiting run is taken before a message that came later | `pytest tests/integration/test_lifecycle.py -k a_waiting_run_is_taken` | Passes; the two runs start in the order they were queued |
+| The sweep does not wait for a run somebody holds (deadlock 1) | `pytest ... -k sweep_leaves_a_run` | Passes |
+| The sweep does not wait for the run of a hold it would reap (deadlock 2) | `pytest ... -k does_not_wait_for_the_run_of_a_hold` | Fails without the fix (blocks until the test's 5 s timeout), passes with it |
+| Does `ON CONFLICT DO NOTHING` wait for a locked row? | Two `psql` sessions on a scratch table in the `postgres` database | It does not; `DO UPDATE` does. This is why housekeeping, which has no run to lock first, cannot deadlock |
+| The four files that failed intermittently, ten times | `pytest -q tests/integration/test_{lifecycle,memory,api_runs,approvals}.py` | 9 of 10 runs 49 passed; one run failed `test_cancelling_the_run_closes_its_approval` |
+| That failure, diagnosed | the earlier failure's own output | `cancel` answered `RUNNING`, not `CANCELLED`: the approval row exists one transaction before the run parks on it, and cancelling an executing run only asks it to stop. The product is right (`_conclude` ends a paused-and-cancelled run); the helper did not wait for the state its assertion needs |
+| The same file, 25 times, after the helper waits | `pytest -q tests/integration/test_approvals.py` | 0 of 25 runs failed |
+| Four files, four more times, on the final code | as above | 49 passed each time |
+| Whole suite, three times, on the final code | `uv run pytest -q tests -rf` | 246 passed each time (140 unit, 106 integration) |
+| Deadlocks in the database during all of it | `docker logs platform-db-local --since ...` | 0, in both windows and during the live checks |
+| Gates | `uv run tasks.py check` | Exit 0 |
+| Load, on the final code | `uv run tasks.py load` | Both checks ok; 765 of 765 answered, no hold left, never more than 8 executing. Figures in `docs/testing/LOAD_TEST.md` |
+| Two instances, SIGKILL | `uv run tasks.py failover` | 8 of 8: taken over 30 s after its start, ended 46 s after the kill |
+| Through the gateway with a real token | `uv run tasks.py smoke` | 6 of 6 |
+
+Changed behaviour: a queued run is taken in order of arrival within an instance, and the sweep is woken when a run ends instead of waiting for its next second. Every transaction that touches both a run and its `agent.pending_work` row now locks the run first; the sweep skips a run somebody else holds and looks again next time.
+
+Not run, not verified: the live checks that cost money (`eval-live`, `model-check`, `trace-check`, `knowledge-check`, `memory-check`, `approval-check`, `mcp-check`) were not rerun; nothing they cover changed. Order of arrival is kept per instance only: a run queued while another instance was full can still be passed there until that instance's next sweep (not tested with two instances under load). The deadlock windows were closed by analysis and by tests that reproduce the wait; no test proves the absence of a deadlock under real concurrency, only 0 occurrences in about 50 minutes of test runs.
+
+## Phase 5, seventh slice: telemetry to the platform stack, and failure injection, 2026-12-20
+
+The service now sends its spans to the platform's collector and serves metrics for Prometheus. Both were
+verified against the real monitoring stack (`platform-infra`, profile `observability`), not only in tests.
+
+| What | Command | Outcome |
+|---|---|---|
+| Spans reach a collector, with the service's name on them | `pytest tests/unit/test_tracing.py` | Passes: a span made on the provider Langfuse is given arrives at the exporter with `service.name=platform-aiagent` and the environment |
+| A collector without Langfuse's keys receives nothing | same file | Passes, and the test says why: Langfuse's SDK is what makes the spans |
+| A scrape shows what the instance did | `pytest tests/unit/test_metrics.py` | Passes: counters move, the endpoint answers on a port, nothing is served without one |
+| Both Compose overrides merge | `uv run tasks.py check` | Exit 0 (`compose.stage.yaml` and the new `compose.monitoring.yaml`) |
+| All tests | `uv run tasks.py test -rs` | 250 passed (144 unit, 106 integration), none skipped |
+| Live: the service on the monitoring network | `docker compose -f compose.yaml -f compose.monitoring.yaml up -d --wait` | Starts; the log says `tracing langfuse=true collector=true` and `metrics port=9091` |
+| Live: Prometheus can reach the metrics | `wget` from `platform-local-prometheus-1` to `platform-aiagent:9091/metrics` | The `agent_*` families are served |
+| Live: an answered message moves the counters | `uv run tasks.py smoke`, then a scrape | 6 of 6; `agent_runs_total{outcome="completed"} 1`, two Gemini attempts, the cost |
+| Live: the trace is in Tempo | TraceQL `{resource.service.name="platform-aiagent"}` against `tempo:3200` | A trace with its spans. It has no root span: the trace id is seeded from the run id, so every segment of a run shares one trace |
+| Failure injection, six dependencies | `docs/testing/FAILURE_INJECTION.md` | Database cut off: `/healthz` 200, `/readyz` 503 `NOT_READY`, recovers by itself. Model gateway stopped: the run fails, one attempt per model, counters show it. Langfuse and the collector stopped: `smoke` 6 of 6 and nothing in the log. RAGFlow and a killed instance: from the earlier checks |
+
+Changed behaviour: a new setting `OTLP_TRACES_ENDPOINT` (empty: nothing is sent) and `METRICS_PORT`
+(9091 in Compose, 0 and nothing served by default). One new dependency, `prometheus-client`.
+
+Not run, not verified: nothing reads the metrics or the traces yet, so no dashboard and no alert was
+tested; `platform-infra` owns those and the scrape target file. Keycloak, the MCP server and Traefik were
+not injected, nor was any slow dependency. The collector was verified locally only, never on a server.

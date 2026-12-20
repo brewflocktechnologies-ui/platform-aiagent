@@ -676,6 +676,42 @@ async def due_work(pool: Pool, limit: int, runs_too: bool) -> list[Work]:
         return [Work(**row) for row in await cur.fetchall()]
 
 
+async def lock_run(conn: Conn, tenant_id: UUID, run_id: UUID) -> bool:
+    """The sweep locks the run before its work row, like everything else that touches both (claim, pause,
+    decide, heartbeat lock the run and then write the row). Taking the row first would wait for the run
+    while a pausing executor holds the run and waits for the row. False when somebody is working on the
+    run right now: the row stays due and the next sweep looks again. True also for a run that is gone, so
+    that its row is cleared."""
+    held = await _one(
+        conn,
+        "SELECT 1 FROM agent.run WHERE tenant_id = %s AND id = %s FOR UPDATE SKIP LOCKED",
+        (tenant_id, run_id),
+    )
+    if held is not None:
+        return True
+    there = await _one(conn, "SELECT 1 FROM agent.run WHERE tenant_id = %s AND id = %s", (tenant_id, run_id))
+    return there is None
+
+
+async def lock_run_behind(conn: Conn, work: Work) -> bool:
+    """The run a work row belongs to, locked before the row itself. Every other path takes the run first
+    and then writes the row: an executor settling a hold holds the run and deletes the hold's reap row, and
+    a decision holds the run and writes its recovery row. A sweep that took the row first would wait for
+    the run while they wait for the row. RETENTION belongs to a tenant, not to a run."""
+    if work.kind == "RECOVER":
+        return await lock_run(conn, work.tenant_id, work.ref_id)
+    table = {"APPROVAL_EXPIRY": "approval", "RESERVATION_REAP": "reservation"}.get(work.kind)
+    if table is None:
+        return True
+    row = await _one(
+        conn,
+        # `table` is one of the two names above, never anything a caller passes
+        f"SELECT run_id FROM agent.{table} WHERE tenant_id = %s AND id = %s",  # noqa: S608
+        (work.tenant_id, work.ref_id),
+    )
+    return row is None or await lock_run(conn, work.tenant_id, row["run_id"])
+
+
 async def lock_work(conn: Conn, work: Work) -> bool:
     """Inside the row's tenant. False when another instance has it or it is no longer due."""
     row = await _one(

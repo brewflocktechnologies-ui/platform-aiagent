@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_platform.cost import Prices, normalise
+from agent_platform.observability import metrics
 from agent_platform.persistence import ledger
 from agent_platform.persistence.db import Conn
 from agent_platform.persistence.ledger import EPOCH, Invocation, Limit
@@ -89,4 +90,5 @@ class Meter:
         # stays: the executor that took over charges it in full as ORPHANED, or the reaper does.
         async with self._write() as conn:
             await ledger.settle(conn, self._claim.tenant_id, held[0], inv)
+        metrics.attempt(model, status, cost)
         return inv

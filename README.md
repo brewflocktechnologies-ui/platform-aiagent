@@ -2,7 +2,7 @@
 
 The AI agent service of the support platform. It runs inside the platform stack: the database, gateway, sign-in and metrics are the platform's, not this repository's.
 
-**State:** Phase 1 of six. A running, tested foundation (API, sign-in checks, tenant isolation, console shell); the agent itself is not built yet. See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+**State:** Phases 1 to 4 built except two business tools; Phase 5 (operations) under way. The agent answers on a real model through the model gateway, with knowledge, memory, approvals, budgets, an audit log and MCP tools; it has not been deployed to a server. See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ## Start
 
@@ -33,4 +33,9 @@ The console is at <http://agent.platform.localhost>. All commands: [CLAUDE.md](C
 | Design | [docs/architecture/](docs/architecture/), [docs/adr/](docs/adr/README.md) |
 | Threats and their tests | [docs/security/THREAT_MODEL.md](docs/security/THREAT_MODEL.md) |
 | Tests | [docs/testing/TEST_STRATEGY.md](docs/testing/TEST_STRATEGY.md), [docs/testing/TEST_REPORT.md](docs/testing/TEST_REPORT.md) |
+| Operating it | [docs/operations/RUNBOOK.md](docs/operations/RUNBOOK.md), [docs/operations/DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) |
+| Cost | [routing](docs/architecture/MODEL_ROUTING.md), [budgets](docs/architecture/BUDGET_ENFORCEMENT.md), [prices](docs/operations/MODEL_PRICING.md), [cost tests](docs/testing/COST_TESTING.md) |
+| Capacity | [docs/testing/LOAD_TEST.md](docs/testing/LOAD_TEST.md) |
+| What happens without each dependency | [docs/testing/FAILURE_INJECTION.md](docs/testing/FAILURE_INJECTION.md) |
+| Evaluation | [evals/golden.yaml](evals/golden.yaml) |
 | Plan | [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) |

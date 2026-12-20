@@ -1,6 +1,6 @@
 # Project status
 
-Updated: 2026-12-19, Phase 4 in progress.
+Updated: 2026-12-20, Phase 5 in progress.
 
 ## Current phase
 
@@ -9,6 +9,32 @@ Updated: 2026-12-19, Phase 4 in progress.
 Phase 2 (first agent) is complete except the conversation in the console, which waits on the BFF route, and the business read tools, deferred by the owner (gate table below).
 
 Phase 1 (foundation) is as recorded in the test report; its three open items still wait on other repositories.
+
+## Phase 5: operations (started 2026-12-19)
+
+**First slice: cost governance finished as far as it can be without a gateway spend log.** Phase 4 is complete except `ticket.create` and `handoff.escalate` (the owner's deferred decision).
+
+| Piece | Where | State |
+|---|---|---|
+| Cost report for a tenant's administrator: per day, model, outcome and person; today carried to the end of the day | `GET /admin/costs`, `ledger.report` | Built, tested. Not in the console (it waits on the BFF route) |
+| Reconciliation of the ledger with Langfuse, by run | `cost.reconcile`, `tasks.py reconcile`, inside `trace-check` | Built; live: 1 run in both, 0 differences |
+| Downgrade over a soft limit | `ledger.over_soft`, graph state `thrifty`, event `model.downgraded` | Built, tested on the mock model; not run on real models |
+| A request refused as invalid goes to no other model | `router.our_fault` | Built, tested |
+| Golden dataset: 29 cases, graded by code | `evals/golden.yaml`, `evaluation.py`, `tests/integration/test_golden.py`, `tasks.py eval-live` | 14 cases gate on the mock model; live on Gemini and RAGFlow: 29 of 29, $0.0205, 56 model calls, a turn 2.0 s median |
+| The brief's 17 cost tests mapped | `docs/testing/COST_TESTING.md` | 16 covered, 1 partly (#17: no gateway side) |
+
+### Gate so far: Phase 5
+
+| Evidence required by the roadmap | Status |
+|---|---|
+| Cost tests 1 to 17 | **Met except #17's gateway half** |
+| Load baselines and capacity limits | **Met on the mock model, one instance, one machine**: `uv run tasks.py load`, results and limits in `docs/testing/LOAD_TEST.md`. It found three defects, all fixed: the limit of executing runs was passed when messages arrived together, queued runs were not taken in order of arrival, and a message being queued could deadlock with the sweep (a second deadlock of the same shape, over a budget hold being reaped, was then found by reading and fixed too). Not measured on a real model or a server |
+| Restore test output | **Not started**: backup and restore are the platform's (`platform-infra`, `platform-db`) |
+| Failure-injection results | **Met for the table, partly for the injections**: `docs/testing/FAILURE_INJECTION.md` lists every dependency and what happens without it. Six rows were injected (database, model gateway, RAGFlow, Langfuse, collector, a killed instance); four are read from the code and say so (Keycloak, the MCP server, the provider's quota, Traefik). No slow dependency was injected |
+| OpenTelemetry, dashboards, alerts | **The service's half is built and verified; dashboards and alerts are `platform-infra`'s**: spans go to the platform's collector (`compose.monitoring.yaml`, `OTLP_TRACES_ENDPOINT`), seen live in Tempo under `service.name=platform-aiagent`; six metrics are served on port 9091, scraped live from the Prometheus container. What reads them was built in that repository on 2026-12-20 and verified there (Prometheus scrapes the job, a twelve-panel dashboard, three alert rules with unit tests): branch `story/PRODUCTOPS-44-aiagent-observability` in `platform-infra`, **uncommitted and unmerged**. The same branch has Alloy collect this service's and the model gateway's logs into Loki, verified there after a smoke run |
+| Golden dataset, live evaluation run | **Met**: 29 of 29 live on 2026-12-19 (`evals/results/2026-12-19.json`). Not pushed to Langfuse as a dataset run; no model judge |
+| Production Compose override, runbook, deployment guide | **Written, not exercised**: `compose.stage.yaml` (merges, checked in `tasks.py check`), `docs/operations/DEPLOYMENT.md`, `docs/operations/RUNBOOK.md`. Nothing has run on a server; the guide lists six open prerequisites in other repositories |
+| The other three cost documents | **Written** from the code as built: `docs/architecture/MODEL_ROUTING.md`, `docs/architecture/BUDGET_ENFORCEMENT.md`, `docs/operations/MODEL_PRICING.md`, each with what is not built |
 
 ## Phase 4: safety and approval (started 2026-12-19)
 
@@ -33,11 +59,11 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 | Approval survives restart | **Met** since Phase 2 (dead executor at the interrupt), and for a write: executor killed right after the write, one fact |
 | Duplicate-tool test (T12) | **Met** for `memory_write` |
 | T10 (approve X, run Y), T11 (who may decide) | **Met**: tests in `test_tool_writes.py`, `test_approvals.py` |
-| T22 (content rewrites policy through memory) | **Partly**: live, the model did not offer a rule as a fact (4 runs) and refused it in words. Nothing in code stops a person confirming a fact whose value is an instruction; it is read back fenced as data |
+| T22 (content rewrites policy through memory) | **Partly**: live, the model did not offer a rule as a fact and refused it in words. In code, `memory_write` refuses a value that reads as a rule for the assistant even when confirmed (`safety.RULE`, English phrasings); whatever passes is read back fenced as data |
 | `ticket.create`, `handoff.escalate` | **Not started**: both write to platform-core, which is the owner's deferred decision on business tools |
 | Duplicate-request test | **Met** for message posts: `Idempotency-Key` on `POST /conversations/{id}/messages` (`agent.idempotency_request`, `platform-db` V61); the same key with another body is 422 |
 | Rate limits | **Met** in the service: 20 messages a minute for a person, 300 for a tenant (settings), counted from the runs of the last minute (index V62), 429 with `Retry-After`. Coarse limits at the gateway are the platform's and not set |
-| Threats T5 to T24 each with a passing test | **Not complete**: `docs/security/THREAT_TESTS.md` maps all 24. 17 covered, 6 partly or weak, 1 not applicable yet (T9) |
+| Threats T5 to T24 each with a passing test | **Not complete**: `docs/security/THREAT_TESTS.md` maps all 24. 20 covered, 3 partly (T7 one poisoned document only, T18 slow model or knowledge base, T22 a rule worded around the check), 1 not applicable yet (T9) |
 | Audit, MCP adapter | **Met** (Phase 4, third slice) |
 | Failure handling per dependency | **Partly**: knowledge, tracer, model fallback and MCP server away are tested; no table of every dependency |
 
@@ -235,7 +261,7 @@ The consolidated list is in the research report, section 6. Items that gate a ph
 
 ## Test status
 
-193 tests, all passing, on 2026-12-19 (110 unit, 83 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+250 tests, all passing, on 2026-12-20 (144 unit, 106 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
 
 ## Architecture decisions
 
@@ -243,7 +269,7 @@ Index: `docs/adr/README.md`. Nineteen accepted; ADR-0002 by the owner on 2026-12
 
 ## Next tasks
 
-1. Phase 4, what is left: the partly covered threats of `docs/security/THREAT_TESTS.md`. `ticket.create` and `handoff.escalate` wait for the decision on platform-core data.
+1. Phase 4, what is left: the three partly covered threats of `docs/security/THREAT_TESTS.md`. `ticket.create` and `handoff.escalate` wait for the decision on platform-core data.
 2a. The rest of knowledge: an ingestion API, PDF and longer documents in the evaluation corpus.
 3. Owner: push `platform-db` (`story/PRODUCTOPS-28`, V45 to V63) and raise its pull request; a remote for this repository.
 4. Other repositories: the BFF route and gateway route for the console chat (`platform-bff`, `platform-infra`); whether RAGFlow's and Langfuse's stores stay in this repository's Compose files.

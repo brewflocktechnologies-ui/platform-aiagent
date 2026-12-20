@@ -72,3 +72,47 @@ def test_a_failing_tracer_never_reaches_the_run(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(tracing, "_client", Client(broken=True))
     with tracing.run("run-1", user_id="u", conversation_id="c", version="v"):
         tracing.start("generation", "m").end(output="x", cost=Decimal(1))
+
+
+def test_the_collector_receives_the_spans_made_on_langfuses_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    given: dict[str, Any] = {}
+    collected = InMemorySpanExporter()
+
+    class FakeLangfuse:
+        def __init__(self, **kwargs: Any) -> None:
+            given.update(kwargs)
+
+        def shutdown(self) -> None:
+            given["shut down"] = True
+
+    def exporter(endpoint: str) -> InMemorySpanExporter:
+        given["endpoint"] = endpoint
+        return collected
+
+    monkeypatch.setattr(tracing, "Langfuse", FakeLangfuse)
+    monkeypatch.setattr(tracing, "OTLPSpanExporter", exporter)
+    tracing.configure("pk", "sk", "http://langfuse.test", False, "stage", "http://alloy:4318/v1/traces")
+    try:
+        provider = given["tracer_provider"]
+        provider.get_tracer("test").start_span("run").end()
+        provider.force_flush()
+        (span,) = collected.get_finished_spans()
+        assert span.name == "run"
+        assert span.resource.attributes["service.name"] == tracing.SERVICE
+        assert span.resource.attributes["deployment.environment"] == "stage"
+        assert given["endpoint"] == "http://alloy:4318/v1/traces"
+    finally:
+        tracing.shutdown()
+
+
+def test_a_collector_without_langfuses_keys_receives_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Langfuse makes the spans: there is no second pipeline that would make them without it."""
+    monkeypatch.setattr(tracing, "OTLPSpanExporter", lambda endpoint: pytest.fail("nothing to export"))
+    tracing.configure(None, None, None, False, "local", "http://alloy:4318/v1/traces")
+    assert tracing.trace_id("run-1") is None
+    with tracing.run("run-1", user_id="u", conversation_id="c", version="v"):
+        tracing.start("generation", "m", model="m").end()

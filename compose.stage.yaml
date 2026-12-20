@@ -1,0 +1,41 @@
+# The agent service on a single server (the stage VPS), behind the gateway of INFRA/platform-infra's
+# compose.stage.yaml, which must be up with the profile identity. Guide: docs/operations/DEPLOYMENT.md.
+#
+#   docker compose -f compose.yaml -f compose.stage.yaml up -d --no-build --wait
+#
+# The server's .env needs AGENT_IMAGE, AGENT_HOST, AUTH_ISSUER, AGENT_DB_PASSWORD, GEMINI_API_KEY,
+# LITELLM_MASTER_KEY and COMPOSE_PROFILES=models; for knowledge RAGFLOW_URL and RAGFLOW_API_KEY; for traces
+# the three LANGFUSE_ values of a Langfuse Cloud project. The local Langfuse (profile observability) is
+# not meant for this server: it needs about 7 GB.
+# Not yet run against a real server.
+services:
+  agent-api:
+    build: !reset null
+    image: ${AGENT_IMAGE:?Set AGENT_IMAGE to the image built from this repository}
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-stage}
+      # The address in the tokens the BFF obtains; https, or the service does not start
+      AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER, for example https://auth.example.com/realms/platform}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://platform-keycloak:8080/realms/platform/protocol/openid-connect/certs}
+      # No mock model here: without the gateway the service does not start
+      MODEL_GATEWAY_URL: ${MODEL_GATEWAY_URL:-http://model-gateway:4000}
+      MODEL_GATEWAY_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY}
+    depends_on: !override
+      model-gateway:
+        condition: service_healthy
+    labels: !override
+      - traefik.enable=true
+      - traefik.docker.network=platform-local
+      # The console and health only, as locally. /api is reached through the BFF and never from the internet.
+      # HSTS and the other security headers come from the gateway's entrypoint
+      - traefik.http.routers.platform-aiagent.rule=Host(`${AGENT_HOST:?Set AGENT_HOST}`) && !PathPrefix(`/api`)
+      - traefik.http.routers.platform-aiagent.entrypoints=websecure
+      - traefik.http.routers.platform-aiagent.tls.certresolver=le
+      - traefik.http.services.platform-aiagent.loadbalancer.server.port=8000
+      - traefik.http.services.platform-aiagent.loadbalancer.healthcheck.path=/readyz
+      - traefik.http.services.platform-aiagent.loadbalancer.healthcheck.interval=10s
+
+  model-gateway:
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY}

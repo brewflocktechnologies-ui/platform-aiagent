@@ -53,6 +53,22 @@ def test_a_passage_of_a_dataset_that_was_not_asked_for_is_dropped() -> None:
     assert [p.dataset_id for p in search(appliance(leaked), {A})] == [A]
 
 
+def test_t14_the_appliance_is_sent_its_own_key_and_nothing_of_a_person() -> None:
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"code": 0, "data": {"chunks": [chunk("ds-a", 0.9)]}})
+
+    search(
+        RagflowKnowledge("http://ragflow", "the-appliances-own-key", httpx.MockTransport(handle)), {"ds-a"}
+    )
+    (request,) = sent
+    assert request.headers["Authorization"] == "Bearer the-appliances-own-key"
+    assert not {"cookie", "x-tenant-id", "x-request-id", "x-forwarded-for"} & set(request.headers)
+    assert request.url.host == "ragflow" and not request.url.query
+
+
 def test_no_datasets_means_no_search_at_all() -> None:
     seen: list[Any] = []
     assert search(appliance({"code": 0, "data": {"chunks": [chunk(A, 0.9)]}}, seen), set()) == []

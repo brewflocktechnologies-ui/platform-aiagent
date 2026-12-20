@@ -220,3 +220,45 @@ async def used_today(conn: Conn, tenant_id: UUID) -> tuple[Decimal, Decimal]:
     )
     row = await cur.fetchone()
     return (row["spent"], row["reserved"]) if row else (Decimal(0), Decimal(0))
+
+
+async def over_soft(conn: Conn, tenant_id: UUID, user_id: UUID) -> list[str]:
+    """The scopes (USER, TENANT) whose use of the current UTC day is already past their soft limit."""
+    cur = await conn.execute(
+        "SELECT DISTINCT ON (b.scope) b.scope, b.soft_limit, bb.spent + bb.reserved AS used "
+        "FROM agent.budget b JOIN agent.budget_balance bb ON bb.tenant_id = b.tenant_id "
+        "AND bb.scope = b.scope AND bb.key = CASE b.scope WHEN 'TENANT' THEN b.tenant_id ELSE %s END "
+        "AND bb.period_start = (now() AT TIME ZONE 'UTC')::date "
+        "WHERE b.tenant_id = %s AND (b.key IS NULL OR b.key = %s) ORDER BY b.scope, b.key NULLS LAST",
+        (user_id, tenant_id, user_id),
+    )
+    return sorted(
+        r["scope"]
+        for r in await cur.fetchall()
+        if r["soft_limit"] is not None and r["used"] > r["soft_limit"]
+    )
+
+
+# --- what was used ------------------------------------------------------------------------------------------
+
+
+async def report(conn: Conn, tenant_id: UUID, days: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Model calls of the last `days` UTC days (today included): per day, model and outcome, and per person.
+    Counted from the calls of runs that still exist: a deleted conversation takes its calls out of here,
+    never out of the balance, which is what limits are held against."""
+    since = "(now() AT TIME ZONE 'UTC')::date - %s::int + 1"
+    cur = await conn.execute(
+        "SELECT (created_at AT TIME ZONE 'UTC')::date AS day, model, status, count(*) AS calls, "  # noqa: S608
+        "sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens, "
+        "sum(cache_read_tokens) AS cache_read_tokens, sum(cost) AS cost FROM agent.model_invocation "
+        f"WHERE tenant_id = %s AND created_at >= {since} GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2, 3",
+        (tenant_id, days),
+    )
+    by_day = await cur.fetchall()
+    cur = await conn.execute(
+        "SELECT r.user_id, count(DISTINCT r.id) AS runs, count(*) AS calls, sum(i.cost) AS cost "  # noqa: S608
+        "FROM agent.model_invocation i JOIN agent.run r ON r.tenant_id = i.tenant_id AND r.id = i.run_id "
+        f"WHERE i.tenant_id = %s AND i.created_at >= {since} GROUP BY 1 ORDER BY 4 DESC, 1 LIMIT 50",
+        (tenant_id, days),
+    )
+    return by_day, await cur.fetchall()

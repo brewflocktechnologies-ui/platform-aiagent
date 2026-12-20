@@ -20,6 +20,7 @@ dependencies = [
     "mcp>=2.4.0",
     "jsonschema>=4.26.0",
     "httpx2>=2.18.1",
+    "prometheus-client>=0.24",
 ]
 
 [dependency-groups]

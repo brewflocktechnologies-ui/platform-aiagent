@@ -41,9 +41,23 @@ services:
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-}
       TRACE_CONTENT: ${TRACE_CONTENT:-false}
+      # The platform's collector and the port Prometheus scrapes, both of platform-infra's monitoring
+      # stack: compose.monitoring.yaml joins its network and sets the endpoint. The port is not published
+      OTLP_TRACES_ENDPOINT: ${OTLP_TRACES_ENDPOINT:-}
+      METRICS_PORT: ${METRICS_PORT:-9091}
       # The knowledge appliance (knowledge/ragflow, its own Compose project); empty: no knowledge tool
       RAGFLOW_URL: ${RAGFLOW_URL:-}
       RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
+      # Limits (the defaults are the service's own). Budgets are US dollars per UTC day; a tenant's own
+      # limits, set through the admin API, win over these
+      USER_DAILY_BUDGET: ${USER_DAILY_BUDGET:-5}
+      TENANT_DAILY_BUDGET: ${TENANT_DAILY_BUDGET:-50}
+      RATE_USER_PER_MINUTE: ${RATE_USER_PER_MINUTE:-20}
+      RATE_TENANT_PER_MINUTE: ${RATE_TENANT_PER_MINUTE:-300}
+      MAX_ACTIVE_RUNS: ${MAX_ACTIVE_RUNS:-8}
+      TENANT_RUN_CAP: ${TENANT_RUN_CAP:-20}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      MCP_ALLOW_EXTERNAL: ${MCP_ALLOW_EXTERNAL:-false}
     depends_on:
       model-gateway:
         condition: service_healthy

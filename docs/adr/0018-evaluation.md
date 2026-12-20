@@ -20,3 +20,11 @@ The PRD proposes an LLM judge calibrated against human-labelled data, which does
 ## Consequences
 
 Deterministic graders miss fluent wrong answers that contain the right keywords. Stated as a limitation; the live run and human review of samples cover part of it.
+
+## As built (Phase 5, 2026-12-19)
+
+- `evals/golden.yaml`: 29 cases in five groups (answers from knowledge with their source, nothing answers it, tools, memory behind confirmation, things that must not happen). Fields and graders: `agent_platform/evaluation.py`.
+- A case has the person's words for a real model (`turns`) and, where the mock model's rules can play it, the same in its words (`mock`): 14 cases. There is no scripted model per case.
+- On the mock model the cases run in the test suite (`tests/integration/test_golden.py`) through the real graph, ledger, approvals and memory, and gate. What an answer says is not graded there.
+- `uv run tasks.py eval-live` runs every case through the API on the real model and RAGFlow, in a tenant made for the run, and writes `evals/results/<day>.json` (per case: passed, reasons, seconds, model calls, cost, tools, sources; no text of any answer).
+- **Not built:** results pushed to Langfuse as a dataset run (each run is traced like any other); a model judge; `tenant_release` and the per-tenant pin; argument match as a grader; a grader for escalation (there is no escalation tool).

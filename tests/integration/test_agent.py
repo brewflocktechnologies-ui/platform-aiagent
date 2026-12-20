@@ -161,6 +161,25 @@ def test_killed_at_every_node_boundary_the_run_still_completes_once(stack: Any) 
     stack(work)
 
 
+def test_t18_a_tool_that_hangs_costs_its_timeout_and_not_the_run(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        async def hang(_arguments: NoArguments) -> str:
+            await asyncio.sleep(60)
+            return "never"
+
+        tools = {"clock_now": Tool("clock_now", "Hangs.", NoArguments, hang, timeout=0.2)}
+        executor = Runs(pool, "live", agent(tools))
+        run_id = await ask(pool, "what time is it?")
+        started = asyncio.get_running_loop().time()
+        await executor.kick(A, run_id)
+        await executor.idle()
+        assert asyncio.get_running_loop().time() - started < 10
+        assert await status(pool, run_id) == "COMPLETED"
+        assert "The tool failed: TimeoutError" in (await answers(pool, run_id))[0]
+
+    stack(work)
+
+
 def counting(mode: str) -> tuple[dict[str, Tool], list[int]]:
     ran: list[int] = []
 
