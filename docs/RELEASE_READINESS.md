@@ -21,7 +21,7 @@ Three things stand between this and a first real deployment, none of them in thi
 | | Criterion | Verdict | Evidence |
 |---|---|---|---|
 | A | The full infrastructure starts through Docker Compose | **Met, in the platform's shape** | Not one compose file: ADR-0002 makes this service a member of the platform stack. Proven from nothing on 2026-12-20: eleven data volumes removed, then `docker compose up -d` in `platform-infra` applied 213 DDL and 15 DML migrations to an empty database, `up-local.sh identity` rebuilt the realm, and `doctor`, `db-role`, `up`, `smoke` brought the agent up — `docs/testing/TEST_REPORT.md` |
-| B | A user can interact with the agent through the browser UI | **Not met** | The console answers 200 at `agent.platform.localhost` and reports the service ready, then says sign-in is unavailable. Traefik routes `/bff` only on `agentweb.platform.localhost`; `platform-bff` has no route to this API. The whole flow behind it is proven with a real Keycloak token by `uv run tasks.py e2e`, which is the brief's eighteen steps without a browser |
+| B | A user can interact with the agent through the browser UI | **Not met, and now only waiting on the route** | The console has its chat: conversations, messages, the answer streaming in, approvals, and the workspace it acts in. It calls `/bff/agent/...` and holds no token. It cannot sign in yet, because Traefik routes `/bff` only on `agentweb.platform.localhost` and the BFF has no route to this API — PRODUCTOPS-52, under way in `platform-infra` and `platform-bff`. Served today it says so: "Sign-in is not available on this address yet" |
 | C | The agent can retrieve knowledge from RAGFlow | **Met** | `uv run tasks.py knowledge-check` (sources, tenant separation, and the appliance stopped), `knowledge-eval` for the evidence floor. Answers carry numbered sources |
 | D | Tools through a permission-controlled registry | **Met** | The AgentSpec grants tools by name; `tool_policy` decides every call and runs none; `tests/integration/test_tool_writes.py`, `test_t24_every_admin_route_refuses_a_member` |
 | E | Conversations persist and resume | **Met** | Stored in `agent.conversation` and `agent.message`; `tests/integration/test_api_runs.py`, and `failover` resumes a run on another instance |
@@ -31,7 +31,7 @@ Three things stand between this and a first real deployment, none of them in thi
 | I | Human approval survives an application restart | **Met** | `uv run tasks.py e2e` asks for the approval, restarts the container, and finds the same approval still pending afterwards; approving it then writes the fact and the audit row. Also covered for a shutdown and a killed executor (`test_many_approval_cycles_and_shutdowns_are_not_counted_as_crashes`, `failover`) |
 | J | MCP tools discovered and safely executed | **Met** | ADR-0009; every tool pinned by hash, read-only, nothing of a person reaches a server. `uv run tasks.py mcp-check`, 3 of 3 |
 | K | Evaluation datasets and automated regression tests | **Met** | 29 golden cases graded by code; 14 gate in the test suite on the mock model; `eval-live` 29 of 29 on Gemini, $0.0205 |
-| L | Operational metrics, logs and health checks | **Met in this service** | `/healthz`, `/readyz`, JSON logs with a request id, six Prometheus counters on port 9091. What reads them is committed in `platform-infra` (`99b6765`) and not merged |
+| L | Operational metrics, logs and health checks | **Met** | `/healthz`, `/readyz`, JSON logs with a request id, six Prometheus counters on port 9091, OTLP traces. What reads them is merged in `platform-infra` (pull request #19, 2026-12-20): the scrape target, a thirteen-panel dashboard, three alert rules with promtool tests, and Alloy keeping this service's and the model gateway's logs |
 | M | Failure scenarios are tested | **Partly** | `docs/testing/FAILURE_INJECTION.md`: ten dependencies, six injected. Duplicate requests (idempotency keys) and expired or forged tokens are covered by tests; an invalid model response, a slow dependency, Keycloak and the MCP server are not injected |
 | N | Deployable on a VPS by a documented procedure | **Not met** | `docs/operations/DEPLOYMENT.md` and `compose.stage.yaml` exist and the override merges, but nothing has run on a server and the guide itself lists six open prerequisites |
 | O | Reproducible local development instructions | **Met** | The clean-room run of 2026-12-20 followed the documented path and nothing else. `doctor` caught the one missing step (the login `agent_app`) and named the command that fixes it. One defect was found and fixed on the way: `knowledge-up` kept an API key that a wiped appliance no longer accepts |
@@ -64,17 +64,20 @@ Three things stand between this and a first real deployment, none of them in thi
   answer, a restart with an approval pending, the resume, the confirmed write and its audit row. Steps 2
   to 5 go through the API with a real token, not through a browser, because no browser can sign in.
 - **Load beyond one instance and one machine**, and nothing longer than a minute.
-- **Backup and restore**, which belong to `platform-db` and `platform-infra`.
-- **Dashboards and alerts**, written in `platform-infra` and not merged, never seen firing.
+- **A restore onto a real server**, and whether this service runs against a restored database. A backup
+  taken with `platform-infra`'s new `scripts/backup-postgres.sh` was restored into a throwaway server on
+  2026-12-20 and brought the agent's schema and rows back; the test also showed that a dump carries no
+  roles, so a bare host needs the roles bootstrap before `pg_restore`, and that the `langfuse` database is
+  not in the script's list (`docs/testing/TEST_REPORT.md`).
+- **The alerts firing.** The three rules are merged and load in Prometheus; only promtool's unit tests have ever exercised them, and none has been seen firing against real data.
 
 ## Known open items, with their owner
 
 | Item | Owner |
 |---|---|
-| `platform-db` migrations for schema `agent` pushed and merged | the owner |
 | A BFF route to this API, and `/bff` on the agent's host | `platform-bff`, `platform-infra` |
 | An audience for this API in the realm | `platform-infra` |
-| Backup and restore, and a restore test | `platform-db`, `platform-infra` |
+| The backup script's database list (`langfuse` is missing) and a documented order for restoring onto a bare host (roles before `pg_restore`) | `platform-infra`, `platform-db` |
 | The gateway's spend log (database `litellm`) for the last cost criterion | `platform-db` |
 | `ticket.create` and `handoff.escalate`, deferred on 2026-12-19 | the owner |
 | A remote for this repository, and a pipeline that builds and publishes the image | the owner |

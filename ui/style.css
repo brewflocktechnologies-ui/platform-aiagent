@@ -1,6 +1,15 @@
 :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-body { max-width: 28rem; margin: 3rem auto; padding: 0 1rem; }
+body { max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
 label { display: block; margin: .75rem 0; }
-input { display: block; width: 100%; padding: .5rem; font: inherit; box-sizing: border-box; }
+input, textarea { display: block; width: 100%; padding: .5rem; font: inherit; box-sizing: border-box; }
 button { padding: .5rem 1rem; font: inherit; }
 #message { color: #b00020; min-height: 1.5rem; }
+#pick-tenant { display: flex; gap: .5rem; align-items: end; }
+#conversations { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
+#conversations button { background: none; border: 1px solid currentColor; border-radius: .25rem; }
+#messages { list-style: none; padding: 0; max-height: 26rem; overflow-y: auto; }
+#messages li { margin: .75rem 0; padding: .5rem .75rem; border-radius: .5rem; background: #8881; }
+#messages li.user { background: #4f8cff22; }
+#messages p { margin: .25rem 0; white-space: pre-wrap; }
+.sources { font-size: .85em; opacity: .8; }
+#approval { border: 1px solid currentColor; border-radius: .5rem; padding: .75rem; margin: .75rem 0; }

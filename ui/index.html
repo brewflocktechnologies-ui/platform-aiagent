@@ -15,10 +15,41 @@
       <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
       <button>Sign in</button>
     </form>
+
     <section id="signed-in" hidden>
-      <p>Signed in as <strong id="who"></strong>.</p>
-      <button id="sign-out" type="button">Sign out</button>
+      <p>Signed in as <strong id="who"></strong>. <button id="sign-out" type="button">Sign out</button></p>
+
+      <form id="pick-tenant">
+        <label>Workspace
+          <input name="tenant" id="tenant" placeholder="tenant id" autocomplete="off" spellcheck="false" required>
+        </label>
+        <button>Open</button>
+      </form>
+
+      <div id="workspace" hidden>
+        <nav aria-label="Conversations">
+          <button id="new-conversation" type="button">New conversation</button>
+          <ul id="conversations"></ul>
+        </nav>
+
+        <section id="chat" hidden aria-live="polite">
+          <h2 id="chat-title"></h2>
+          <ol id="messages"></ol>
+
+          <div id="approval" hidden>
+            <p id="approval-text"></p>
+            <button id="approve" type="button">Confirm</button>
+            <button id="reject" type="button">Reject</button>
+          </div>
+
+          <form id="ask">
+            <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
+            <button id="send">Send</button>
+          </form>
+        </section>
+      </div>
     </section>
+
     <p id="message" role="alert"></p>
   </main>
   <script type="module" src="app.js"></script>

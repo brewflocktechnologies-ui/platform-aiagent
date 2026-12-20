@@ -114,6 +114,6 @@ The design allows it (ADR-0006): instances share nothing but the database, and a
 ## Not covered here
 
 - TLS, the firewall, Docker's own hardening, backups of PostgreSQL: `platform-infra`.
-- Dashboards and alerts. The service exposes metrics on port 9091 inside Docker and sends traces to an OTLP collector (`compose.monitoring.yaml`, `OTLP_TRACES_ENDPOINT`), and `platform-infra` has the scrape target, a dashboard and three alert rules for them on an unmerged branch; the stage server has no monitoring stack at all. That branch also collects this service's and the model gateway's logs into Loki. Traces reach the collector only when Langfuse's keys are set as well, because Langfuse's SDK is what makes the spans.
+- Dashboards and alerts on a server. The service exposes metrics on port 9091 inside Docker and sends traces to an OTLP collector (`compose.monitoring.yaml`, `OTLP_TRACES_ENDPOINT`), and `platform-infra` has the scrape target, the dashboard, the alert rules and Loki collection for both, merged on 2026-12-20. The stage server has no monitoring stack at all, so none of it runs there yet.
 - A pipeline that builds, scans and publishes the image.
 - Production. This is the stage server; a production deployment is a separate decision.

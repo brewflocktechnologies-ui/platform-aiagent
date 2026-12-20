@@ -588,3 +588,34 @@ then a new key, then the flow passed.
 Not run, not verified: no browser drove any of this; `platform-core`, `platform-bff` and the monitoring
 stack were not started again afterwards, and the first two will need their own restart to reconnect to the
 new database. The clean room was local only, never on a server.
+
+## Phase 6, third slice: the restore test, 2026-12-20
+
+`platform-infra` gained `scripts/backup-postgres.sh` on `dev` (a `pg_dump -Fc` of `platform`, `keycloak`
+and `unleash`, kept for `BACKUP_KEEP_DAYS`). This is the first test of it from this service's side: does a
+backup taken through it bring the agent's schema and rows back?
+
+A marker was left in the live database first — a tenant and one `agent.conversation` row — so the restore
+had something recognisable to return.
+
+| What | Command | Outcome |
+|---|---|---|
+| Take a backup | `BACKUP_DIR=… bash scripts/backup-postgres.sh` in `platform-infra` | Three dumps: `platform` 456K, `keycloak` 256K, `unleash` 4K |
+| Restore onto a bare server | `pg_restore -U postgres -d platform --clean --if-exists` into a throwaway `postgres:18.7-alpine` container | Exit 0 **with 66 ignored errors**, every one a `GRANT` to a role that does not exist |
+| Is the data there anyway? | queries on the restored database | Schemas `platform`, `agent`, `agent_checkpoint`; 16 tables in `agent`; Flyway DDL history at 69.4; the marker tenant and its conversation present; row counts equal to the source for `platform.tenant`, `agent.conversation`, `agent.run`, `agent.message` |
+| Restore onto a server that has its roles | the three roles the grants need (`agent_app_rw`, `platform_app_rw`, `platform_migrator`) created, database dropped and restored again | **No error at all**, 16 agent tables |
+
+Two findings, both for `platform-infra` and `platform-db` to decide on, neither fixed here:
+
+1. **A dump carries no roles.** Restoring onto the running stack is clean, because `roles.sql` has already
+   run there. Restoring onto a fresh host is not: the data arrives and the grants do not, so the services
+   would connect and see nothing. A disaster-recovery procedure has to run the roles bootstrap *before*
+   `pg_restore`, and the script's own comment ("Restore: …") does not say so.
+2. **The agent's `langfuse` database is not backed up.** The script dumps `platform`, `keycloak` and
+   `unleash` by name. The local Langfuse keeps its traces in a `langfuse` database on the same server,
+   created by `uv run tasks.py db-role`, and nothing dumps it.
+
+Not run, not verified: no restore onto a real server, no restore of `keycloak` or `unleash`, nothing about
+how long a restore takes with real data, and no test that the agent service runs against a restored
+database (only that the schema and rows are there). The marker, the dumps and the throwaway container were
+removed afterwards.
