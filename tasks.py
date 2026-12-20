@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -1205,6 +1206,106 @@ def eval_live() -> None:
     sys.exit(1 if failed else 0)
 
 
+def console_check() -> None:
+    """Live, about a minute: the console's own path. Signs in through the BFF on the console's host, holds a
+    conversation through /bff/agent/..., confirms an approval, and proves the answer arrives while it is
+    being written rather than in one piece at the end. No token ever leaves the BFF (ADR-0014).
+
+    This is the browser's path without a browser: the same origin, the same session cookie, the same calls.
+    Typing the password into a browser is the owner's step, not this one's."""
+    import http.cookiejar
+
+    secrets = env_file(PLATFORM / "INFRA/platform-infra/.env")
+    password = secrets.get("KEYCLOAK_TEST_USER_PASSWORD")
+    if not password:
+        sys.exit("KEYCLOAK_TEST_USER_PASSWORD is not in INFRA/platform-infra/.env")
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def cookie(name: str) -> str:
+        return next((c.value or "" for c in jar if c.name == name), "")
+
+    def call(path: str, body: Any = None, stream: bool = False, wait: float = 30) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", "Origin": HOST}
+        if token := cookie("XSRF-TOKEN"):
+            headers["X-XSRF-TOKEN"] = urllib.parse.unquote(token)
+        if path.startswith("/agent"):
+            headers["X-Tenant-ID"] = SMOKE_TENANT
+        request = urllib.request.Request(HOST + "/bff" + path, data, headers)
+        response = opener.open(request, timeout=wait)
+        return response if stream else (response.status, json.loads(response.read() or b"null"))
+
+    def until(what: str, look: Callable[[], Any], seconds: float = 90) -> Any:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if found := look():
+                return found
+            time.sleep(0.5)
+        sys.exit(f"FAIL  waited in vain for {what}")
+
+    minted = sh(
+        "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+    )
+    results: dict[str, Any] = {}
+    seen: list[tuple[float, str]] = []
+    with member_tenant(minted):
+        # The CSRF cookie is handed out by a read, and a write must carry it back as a header
+        results["the console's host reaches the BFF"] = call("/session")[0] == 200
+        results["it signs a person in there"] = (
+            call("/login", {"username": "admin@example.test", "password": password})[0] == 200
+        )
+        results["the browser holds a session cookie, never a token"] = bool(cookie("XSRF-TOKEN")) and not any(
+            "token" in c.name.lower() and "xsrf" not in c.name.lower() for c in jar
+        )
+        results["the agent answers through the proxy"] = call("/agent/me")[0] == 200
+        conversation = call("/agent/conversations", {"title": "console"})[1]["id"]
+        base = f"/agent/conversations/{conversation}"
+
+        # The answer itself, without the stream: the console can always fall back to reading the messages
+        call(base + "/messages", {"text": "What time is it right now? One short sentence."})
+        said = until("the answer", lambda: (call(base + "/messages")[1] or [])[1:])
+        results["a question is answered"] = bool(said[0]["content"].strip())
+
+        # The stream, measured: a buffered proxy delivers every frame at the end, so the spread is what counts
+        started = time.monotonic()
+        call(base + "/messages", {"text": "Name three colours, one per line."})
+        try:
+            with call(base + "/events", stream=True, wait=20) as events:
+                for raw in events:
+                    line = raw.decode().strip()
+                    if line.startswith("event:"):
+                        seen.append((time.monotonic() - started, line.split(":", 1)[1].strip()))
+                    if seen and seen[-1][1] in ("run.completed", "run.failed"):
+                        break
+        except (TimeoutError, OSError, urllib.error.URLError) as error:
+            print(f"      the stream never arrived: {type(error).__name__}")
+        deltas = [at for at, kind in seen if kind == "message.delta"]
+        done = next((at for at, kind in seen if kind == "message.completed"), 0.0)
+        results["the answer is streamed"] = len(deltas) > 1
+        results["and it arrives while it is written, not in one piece at the end"] = bool(
+            deltas and done and done - deltas[0] > 0.3
+        )
+
+        # An approval, decided through the proxy as the console decides it
+        call(base + "/messages", {"text": "Please remember that my plan is Team."})
+        waiting = until("the approval", lambda: call("/agent/approvals")[1])
+        results["an approval reaches the browser"] = waiting[0]["tool"] == "memory_write"
+        results["and is decided through the proxy"] = (
+            call(f"/agent/approvals/{waiting[0]['id']}/decision", {"decision": "approve"})[0] == 200
+        )
+        facts = until("the fact", lambda: (call("/agent/memory")[1] or {}).get("facts"))
+        results["the confirmed write happened"] = any(f["value"].lower() == "team" for f in facts)
+
+    if seen:
+        print(f"      events: {', '.join(f'{kind} {at:.1f}s' for at, kind in seen)}")
+    if deltas:
+        print(f"      first word {deltas[0]:.1f}s, answer complete {done:.1f}s, {len(deltas)} deltas")
+    for name, ok in results.items():
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+    sys.exit(0 if all(results.values()) else 1)
+
+
 E2E_ONE = """
 import json, sys, time, urllib.request as u, urllib.error
 given = json.load(sys.stdin)
@@ -1729,6 +1830,7 @@ if __name__ == "__main__":
             eval_live,
             load,
             e2e,
+            console_check,
             mcp_check,
             openapi,
         )

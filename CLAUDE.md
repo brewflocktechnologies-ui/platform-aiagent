@@ -26,6 +26,7 @@ uv run tasks.py memory-check      # live, about a minute: a closed conversation 
 uv run tasks.py approval-check    # live, about a minute: a fact is saved only after the person confirms
 uv run tasks.py mcp-check         # live, half a minute: the local MCP server's two tools answer a question
 uv run tasks.py mcp-pins          # the hash of every tool the MCP servers offer now, for agents/mcp.yaml
+uv run tasks.py console-check # live, about a minute: the console's own path through the BFF — sign in, converse, approve, and whether the answer streams
 uv run tasks.py e2e          # live, about two minutes: the brief's eighteen steps, including a restart with an approval pending
 uv run tasks.py load         # about three minutes, on the mock model: rising numbers of conversations; docs/testing/LOAD_TEST.md
 uv run tasks.py failover     # two instances; kills the one executing a run and checks the other finishes it (about a minute)
