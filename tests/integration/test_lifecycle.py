@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 from psycopg import OperationalError
 
+from agent_platform.observability import metrics
 from agent_platform.persistence import conversations, ledger, runs
 from agent_platform.persistence.db import Pool, Principal, tenant_transaction
 from agent_platform.persistence.ledger import EPOCH, Limit
@@ -677,3 +678,58 @@ def test_a_run_longer_than_its_lease_keeps_it_while_its_executor_lives(db: Any) 
         assert row == [{"status": "COMPLETED", "epoch": 1, "counters": {}}]
 
     db(work)
+
+
+def test_a_kick_that_cannot_reach_the_database_does_not_fail_the_request(
+    db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run and its work row are already committed when the route kicks: a database away there costs
+    a few seconds of waiting for the sweep, and must not turn a created run into a 500."""
+
+    async def work(pool: Pool) -> None:
+        async def body(_segment: Segment) -> Outcome:
+            return DONE
+
+        executor = Runs(pool, "live", body)
+        run_id = await new_run(pool)
+
+        async def away(*_: Any, **__: Any) -> None:
+            raise OperationalError("the connection is gone")
+
+        monkeypatch.setattr("agent_platform.persistence.runs.claim", away)
+        assert await executor.kick(A, run_id) is False  # no exception reaches the caller
+        monkeypatch.undo()
+
+        assert await status(pool, run_id) == "QUEUED"  # still there, still due
+        await settle(executor, 1)  # the sweep takes it
+        assert await status(pool, run_id) == "COMPLETED"
+
+    db(work)
+
+
+def test_a_cancel_arriving_while_the_run_pauses_is_counted_as_a_run_that_ended(db: Any) -> None:
+    """The outcome is read inside the write, where the guard has just refreshed it. Read before, a cancel
+    landing in that window ended the run without counting it."""
+
+    async def work(pool: Pool) -> None:
+        go_on = asyncio.Event()
+        executor = Runs(pool, "live", asking(["call-1"], go_on))
+        run_id = await new_run(pool)
+        before = metrics.render()
+        await executor.kick(A, run_id)
+        while not await approvals(pool, run_id):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        assert await cancel(pool, run_id) == "RUNNING"  # it is still reaching its approval
+        go_on.set()
+        await executor.idle()
+        assert await status(pool, run_id) == "CANCELLED"
+        assert _cancelled(metrics.render()) == _cancelled(before) + 1
+
+    db(work)
+
+
+def _cancelled(text: bytes) -> float:
+    for line in text.decode().splitlines():
+        if line.startswith('agent_runs_total{outcome="cancelled"}'):
+            return float(line.rsplit(" ", 1)[1])
+    return 0.0

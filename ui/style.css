@@ -13,3 +13,12 @@ button { padding: .5rem 1rem; font: inherit; }
 #messages p { margin: .25rem 0; white-space: pre-wrap; }
 .sources { font-size: .85em; opacity: .8; }
 #approval { border: 1px solid currentColor; border-radius: .5rem; padding: .75rem; margin: .75rem 0; }
+#costs { margin: 1.5rem 0; }
+#costs p:first-of-type { display: flex; gap: .5rem; align-items: end; }
+#costs-days { width: 5rem; }
+#costs table { border-collapse: collapse; width: 100%; margin-bottom: 1rem; font-size: .9em; }
+#costs th, #costs td { border-bottom: 1px solid #8884; padding: .25rem .5rem; text-align: left; }
+#costs td:not(:nth-child(-n+3)), #costs-by-person td:not(:first-child) { text-align: right; }
+#costs-today { display: grid; grid-template-columns: auto auto; gap: .25rem 1rem; justify-content: start; }
+#costs-today dt { font-weight: 600; }
+#costs-today dd { margin: 0; }

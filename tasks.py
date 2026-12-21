@@ -1320,6 +1320,52 @@ def console_check() -> None:
         facts = until("the fact", lambda: (call("/agent/memory")[1] or {}).get("facts"))
         results["the confirmed write happened"] = any(f["value"].lower() == "team" for f in facts)
 
+        # The cost report the console shows. A member is not an administrator, so the view's own
+        # "this needs the admin permission" state is the one most people will see
+        try:
+            refused = call("/agent/admin/costs?days=7")[0]
+        except urllib.error.HTTPError as denied:
+            refused = denied.code
+        results["the cost report refuses a member"] = refused == 403
+
+        role = "UPDATE platform.tenant_membership SET role_code = %s WHERE tenant_id = :'tenant'"
+        sh(
+            *PSQL,
+            "-v",
+            f"tenant={SMOKE_TENANT}",
+            "-v",
+            "ON_ERROR_STOP=1",
+            stdin=role % "'TENANT_ADMIN'",
+            quiet=True,
+        )
+        try:
+            status, report = call("/agent/admin/costs?days=7")
+            spent = [d for d in (report or {}).get("by_day", []) if d["cost"]]
+            results["an administrator reads the cost report"] = status == 200 and {
+                "by_day",
+                "by_person",
+                "spent_today",
+                "projected_today",
+                "hard_limit",
+            } <= set(report or {})
+            results["and it has what this conversation spent"] = bool(spent)
+            if report:
+                print(
+                    f"      costs: spent today {report['spent_today']}, projected "
+                    f"{report['projected_today']}, {len(report['by_day'])} day/model/outcome rows, "
+                    f"{len(report['by_person'])} people"
+                )
+        finally:
+            sh(
+                *PSQL,
+                "-v",
+                f"tenant={SMOKE_TENANT}",
+                "-v",
+                "ON_ERROR_STOP=1",
+                stdin=role % "'TENANT_MEMBER'",
+                quiet=True,
+            )
+
     if seen:
         print(f"      events: {', '.join(f'{kind} {at:.1f}s' for at, kind in seen)}")
     if deltas:

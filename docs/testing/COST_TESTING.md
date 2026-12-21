@@ -20,7 +20,7 @@ The seventeen cost tests of the brief (`research.txt`, section I), each with the
 | 14 | No duplicate tool execution | `test_t12_a_write_happens_once_when_the_executor_dies_right_after_it`, `test_an_approved_call_runs_once_even_if_the_executor_dies_at_the_interrupt` | Covered for tools that write. A tool that reads runs again on a replay, by design |
 | 15 | Recovery after restart | `test_a_hold_left_by_a_dead_executor_is_charged_in_full_and_flagged`; live `tasks.py failover` | Covered |
 | 16 | Attribution by tenant | `test_cost_16_what_was_used_is_reported_per_tenant_and_person`, `test_an_administrator_reads_what_the_tenant_spent`; `agent_rls.sql` in `platform-db` | Covered |
-| 17 | Gateway and Langfuse reconciliation | `test_cost_17_the_ledger_and_the_tracer_agree_or_the_difference_is_named`; live `tasks.py trace-check` (the day's ledger against Langfuse while the run exists), `tasks.py reconcile [date]` | **Partly**: Langfuse only. The gateway keeps no spend log (it has no database, ADR-0012 "As built"), so there is no third side |
+| 17 | Gateway and Langfuse reconciliation | `test_cost_17_the_ledger_and_the_tracer_agree_or_the_difference_is_named`; live `tasks.py trace-check` (the day's ledger against Langfuse while the run exists), `tasks.py reconcile [date]` | **Partly, and now for a measured reason**: Langfuse only. See "The gateway's own figure" below |
 
 ## Reading a reconciliation
 
@@ -47,3 +47,26 @@ Real expenditure is whatever `model_invocation` holds for a model other than `mo
 - An invoice from the provider against the ledger: provider-reported usage is trusted.
 - RAGFlow's embedding calls: they go through the gateway under RAGFlow's own key and are in no tenant's ledger.
 - Monthly periods, conversation and per-model limits, the platform-wide budget: not built (ADR-0013).
+
+
+## The gateway's own figure
+
+The third side of a reconciliation would be LiteLLM's own cost for each call. Two ways in were tried on
+2026-12-21, against the running gateway (LiteLLM 1.108.33) with `include_response_headers=True`:
+
+| Path | `x-litellm-response-cost` |
+|---|---|
+| Not streaming (`ainvoke`) | `3.4e-06`, with `-input` and `-output` broken out |
+| Streaming (`astream`, which is what the agent does) | **absent**; every cost header reads `0.0` |
+
+The headers go out with the first byte of the response, before any usage is known, so a streamed answer
+cannot carry its own cost. The agent streams every answer (ADR-0007: the person sees the words as they are
+written), so this is not a switch that can simply be turned on.
+
+What streaming does carry is `x-litellm-call-id`, the gateway's own id for the attempt. Recording it beside
+each ledger row would let a later reconciliation join to the proxy's spend log by id instead of by
+timestamp and model, but the ledger has no column for it and the schema belongs to `platform-db`.
+
+So #17's gateway half still needs LiteLLM's spend log, which needs its database `litellm`, which
+`platform-db` and `platform-infra` own (ADR-0004). The reason has changed from "not wired" to "the
+streaming path does not expose it", and the work is still in another repository.
