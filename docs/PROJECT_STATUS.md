@@ -1,6 +1,7 @@
 # Project status
 
-Updated: 2026-12-20, Phase 6 (final verification) started; Phase 5 complete except the restore test, which the platform owns.
+Updated: 2026-12-21. Phase 6 (final verification) done but for two criteria (B's last mile, N). Phases 1 to 5 are built, the
+four cross-repository pull requests are merged, and this repository's work is on its `dev`.
 
 ## Current phase
 
@@ -8,9 +9,9 @@ Updated: 2026-12-20, Phase 6 (final verification) started; Phase 5 complete exce
 
 | Piece | Where | State |
 |---|---|---|
-| Every acceptance criterion of the brief marked with its evidence | `docs/RELEASE_READINESS.md` | Written: A to Q and the eleven cost criteria. Not met: B (no browser sign-in), N (never run on a server), the gateway's spend log, cost reports in a UI |
+| Every acceptance criterion of the brief marked with its evidence | `docs/RELEASE_READINESS.md` | Written: A to Q and the eleven cost criteria. Not met: B's last mile (nobody has typed the password by hand; the path itself is proven), N (never run on a server), the gateway's spend log, cost reports in a UI |
 | The console's path, end to end | `uv run tasks.py console-check` | **10 of 10 on 2026-12-21**: sign-in on the console's host, the proxy, a question answered, the answer streamed (7 frames over 3.7 s), an approval raised, decided and written. The gateway route and audience are `platform-infra` #20; the proxy and its streaming are `platform-bff` #5 |
-| The console's chat | `ui/` | Built 2026-12-20: conversations, messages, the stream read with `fetch` (not `EventSource`, which cannot send the tenant header), approvals, and sign-out. Verified only as far as it can be: it is served, it renders, it reports that sign-in is unavailable on this host. The rest waits on PRODUCTOPS-52 |
+| The console's chat | `ui/` | Built 2026-12-20: conversations, messages, the stream read with `fetch` (not `EventSource`, which cannot send the tenant header), approvals, and sign-out. Signs in and converses through the BFF since 2026-12-21 (`console-check` 10 of 10). The workspace id is typed into a field and kept in `localStorage`: there is no memberships API to fill a picker from |
 | The brief's eighteen-step end-to-end flow as one command | `uv run tasks.py e2e` | 20 of 20 on the real model with RAGFlow, 2026-12-20. It also proved that an approval survives a restart. It does not go through a browser |
 | Clean-room run: empty database, clean volumes | `docs/testing/TEST_REPORT.md` | **Done, 2026-12-20**: eleven volumes removed, 213 DDL and 15 DML migrations applied to an empty database from `platform-db`'s `dev`, the realm rebuilt, then `doctor`, `db-role`, `up`, `smoke`, 250 tests and `e2e` 20 of 20. It found one defect, now fixed: `knowledge-up` kept an API key a wiped appliance no longer accepts |
 | Release-readiness report | `docs/RELEASE_READINESS.md` | Written, with the verdict: not ready, and not claimed to be |
@@ -228,7 +229,7 @@ The technology assessment is spread over the research report (versions, maintena
 | Every material change to the PRD or brief has an ADR | Met, as far as the independent review could find |
 | Independent review done and findings addressed | Met for three rounds; the fixes of the third are not independently re-checked |
 | Owner decisions D1 to D5 (roadmap) | D1 decided (platform member). D2 to D5 run on their defaults |
-| Sign-off of cross-repository requests by their owners (`platform-db`, `platform-infra`, `platform-bff`) | **Not met: not yet raised** |
+| Sign-off of cross-repository requests by their owners (`platform-db`, `platform-infra`, `platform-bff`) | **Met, 2026-12-21**: `platform-db` #19, `platform-infra` #19 and #20, `platform-bff` #5, all merged |
 
 Phase 1 does not start until D1 is decided: it determines the Compose files, schema delivery and sign-in.
 
@@ -244,8 +245,10 @@ For finishing Phase 2:
 
 1. Nothing blocks tracing or the model any more: Gemini answers through the gateway and traces go to a local Langfuse. Classification and summary calls are possible and not built.
 2. Tracing: decided 2026-12-19, Langfuse Cloud (Hobby); waiting for its keys in `.env`. RAGFlow runs locally (Phase 3) and needs Docker to have about 16 GiB; it has 11.5 GiB. Business read tools are deferred by the owner.
-3. The console cannot sign in until `platform-infra` and `platform-bff` change.
-4. Committed on 2026-12-19 as PRODUCTOPS-28, here and in `platform-db`, on branch `story/PRODUCTOPS-28` in each. Nothing is pushed, and this repository has no remote yet.
+3. The console signs in: `platform-infra` #20 routes `/bff/**` on the agent's host and gives this API its own audience,
+   `platform-bff` #5 proxies to it. Both merged 2026-12-21; `console-check` is 10 of 10.
+4. This repository has a remote (`brewflocktechnologies-ui/platform-aiagent`, public) and its work is merged into `dev`
+   as pull request #1. `platform-db`'s schema is merged as its #19.
 
 ## Open risks
 
@@ -273,7 +276,11 @@ The consolidated list is in the research report, section 6. Items that gate a ph
 
 ## Test status
 
-250 tests, all passing, on 2026-12-20 (144 unit, 106 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+250 tests, all passing, on 2026-12-21 (144 unit, 106 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+
+CI runs `static`, `integration` and `image` on every pull request. Its first run, on #1, failed in the `integration` job at
+`actions/checkout`: the workflow asked for a `PLATFORM_DB_TOKEN` secret that does not exist, and platform-db is public, so
+none is needed. Fixed on `story/ci-platform-db-checkout`; the job has not yet been seen passing.
 
 ## Architecture decisions
 
@@ -283,6 +290,8 @@ Index: `docs/adr/README.md`. Nineteen accepted; ADR-0002 by the owner on 2026-12
 
 1. Phase 4, what is left: the three partly covered threats of `docs/security/THREAT_TESTS.md`. `ticket.create` and `handoff.escalate` wait for the decision on platform-core data.
 2a. The rest of knowledge: an ingestion API, PDF and longer documents in the evaluation corpus.
-3. Owner: push `platform-db` (`story/PRODUCTOPS-28`, V45 to V63) and raise its pull request; a remote for this repository.
-4. Other repositories: the BFF route and gateway route for the console chat (`platform-bff`, `platform-infra`); whether RAGFlow's and Langfuse's stores stay in this repository's Compose files.
+3. Green CI: the `integration` job has never completed, so nothing here is proven on a runner, only on this machine.
+4. Criterion B's last mile (a person signing in with their own hands) and N (nothing has run on a server).
+5. Owner: whether RAGFlow's and Langfuse's stores stay in this repository's Compose files. Two backup gaps belong to
+   `platform-infra` and have no work item: a dump carries no roles, and the `langfuse` database is not dumped.
 5. A reranker for RAGFlow, if a provider for one is chosen: it is what would make the evidence floor reliable.

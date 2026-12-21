@@ -48,8 +48,9 @@ jobs:
           repository: brewflocktechnologies-ui/platform-db
           ref: ${{ env.PLATFORM_DB_REF }}
           path: platform-db
-          # A read-only token for the private schema repository, kept as a repository secret
-          token: ${{ secrets.PLATFORM_DB_TOKEN }}
+          # platform-db is public, so the job's own GITHUB_TOKEN reaches it. If it is ever made
+          # private, add a read-only PLATFORM_DB_TOKEN repository secret and this picks it up.
+          token: ${{ secrets.PLATFORM_DB_TOKEN || github.token }}
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "25" }
       - name: Schema and roles from platform-db
