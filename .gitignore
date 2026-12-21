@@ -9,3 +9,7 @@ __pycache__/
 dist/
 knowledge/ragflow/secrets.env
 !knowledge/ragflow/upstream/.env
+
+# Archify working folder: candidates, receipts and rendered copies.
+# The delivered page and its sources are in docs/architecture/.
+.archify/
