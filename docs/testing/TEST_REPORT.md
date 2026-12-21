@@ -537,3 +537,85 @@ Changed behaviour: a new setting `OTLP_TRACES_ENDPOINT` (empty: nothing is sent)
 Not run, not verified: nothing reads the metrics or the traces yet, so no dashboard and no alert was
 tested; `platform-infra` owns those and the scrape target file. Keycloak, the MCP server and Traefik were
 not injected, nor was any slow dependency. The collector was verified locally only, never on a server.
+
+## Phase 6, first slice: the eighteen-step flow and the acceptance matrix, 2026-12-20
+
+| What | Command | Outcome |
+|---|---|---|
+| The brief's end-to-end flow, on the real model | `uv run tasks.py e2e` | 20 of 20 lines ok with RAGFlow running: conversation, question, answer, `clock_now`, a knowledge answer with its source, a streamed answer (several `message.delta`), metered model calls, stored checkpoints, an approval asked for, a container restart, the approval still pending afterwards, the decision, the confirmed write, its audit rows, and a later turn that uses what came before |
+| The same with RAGFlow stopped | `uv run tasks.py e2e` | 18 ok, 2 skipped, and the skips say why |
+| Every acceptance criterion marked | `docs/RELEASE_READINESS.md` | A to Q and the eleven cost criteria, each met, partly or not met, with its evidence |
+
+What the flow proved that nothing had before: **an approval survives a restart of the service.** The
+approval is asked for, the container is restarted, and the same approval is still pending when it comes
+back; approving it then resumes the paused run (criterion I, which was partly met before this).
+
+Not run, not verified: the flow does not go through a browser, because the console cannot sign in on its
+own host (`/bff` is routed only on `agentweb.platform.localhost`, checked against Traefik's router list on
+2026-12-20). No clean-room run from an empty database and clean volumes has been done.
+
+## Phase 6, second slice: the clean-room run, 2026-12-20
+
+Everything this service depends on was destroyed and rebuilt from nothing, against `platform-db`'s `dev`
+after the agent's migrations were merged there (pull request #19, renumbered to V50 to V69 because the
+design-studio work had taken V13 and V45 to V49 while the branch waited).
+
+Removed: the platform's database volume, the agent's four Langfuse volumes and RAGFlow's six. Kept, and
+not part of this service: `platform-local_seaweedfs_data`, `_valkey_data`, `_nats_data`,
+`_verdaccio_data`, the monitoring volumes, and the volumes of unrelated projects on this machine.
+
+| What | Command | Outcome |
+|---|---|---|
+| The migrator image holds the renumbered migrations | `docker build -t platform-db-migrator:local .` in `platform-db` on `dev` | `V69.1__agent_audit_event_ddl.sql` and `V50.1__agent_permission_seed.sql` are in the image |
+| No two migrations share a version within a Flyway location | `git ls-tree` on `dev`, grouped by location | 213 DDL versions and 15 DML versions, no duplicate in either |
+| Migrations apply to an empty database | `docker compose up -d` in `platform-infra` | 213 DDL migrations to v69.4 and 15 DML to v50.1, no error. Schemas `platform`, `agent`, `agent_checkpoint`; 16 tables in `agent` |
+| Sign-in is rebuilt | `bash scripts/up-local.sh identity` | The realm, its client and its users created again |
+| The documented path, from the top | `uv run tasks.py doctor` | 6 of 7, and the failure is the right one: the login `agent_app` does not exist yet, with the command that creates it |
+| | `uv run tasks.py db-role` | `agent_app` is ready, database `langfuse` is ready |
+| | `uv run tasks.py up`, then `doctor` | Healthy; 7 of 7 |
+| | `uv run tasks.py smoke` | 6 of 6 |
+| The whole suite against the new database | `uv run tasks.py test -rs` | 250 passed, none skipped |
+| Knowledge from nothing | `uv run tasks.py knowledge-up` | **Failed the first time, and that is the finding below.** After the fix: the account, the provider, the embedding model and a new API key |
+| The brief's eighteen steps | `uv run tasks.py e2e` | 20 of 20, knowledge included |
+
+**The defect the clean room found.** `knowledge-up` asked for an API key only when `.env` had none. The
+appliance keeps its keys in its own stores, so a wiped volume leaves a key in `.env` that nothing will
+accept again: ingestion failed with `Unavailable: status 401`. `bootstrap.py` now tries the key it is
+given and asks for a new one when it is missing or refused, and `tasks.py` replaces the line in `.env`
+instead of appending a second one. Proven by the run above: "the key we hold: is missing or refused",
+then a new key, then the flow passed.
+
+Not run, not verified: no browser drove any of this; `platform-core`, `platform-bff` and the monitoring
+stack were not started again afterwards, and the first two will need their own restart to reconnect to the
+new database. The clean room was local only, never on a server.
+
+## Phase 6, third slice: the restore test, 2026-12-20
+
+`platform-infra` gained `scripts/backup-postgres.sh` on `dev` (a `pg_dump -Fc` of `platform`, `keycloak`
+and `unleash`, kept for `BACKUP_KEEP_DAYS`). This is the first test of it from this service's side: does a
+backup taken through it bring the agent's schema and rows back?
+
+A marker was left in the live database first — a tenant and one `agent.conversation` row — so the restore
+had something recognisable to return.
+
+| What | Command | Outcome |
+|---|---|---|
+| Take a backup | `BACKUP_DIR=… bash scripts/backup-postgres.sh` in `platform-infra` | Three dumps: `platform` 456K, `keycloak` 256K, `unleash` 4K |
+| Restore onto a bare server | `pg_restore -U postgres -d platform --clean --if-exists` into a throwaway `postgres:18.7-alpine` container | Exit 0 **with 66 ignored errors**, every one a `GRANT` to a role that does not exist |
+| Is the data there anyway? | queries on the restored database | Schemas `platform`, `agent`, `agent_checkpoint`; 16 tables in `agent`; Flyway DDL history at 69.4; the marker tenant and its conversation present; row counts equal to the source for `platform.tenant`, `agent.conversation`, `agent.run`, `agent.message` |
+| Restore onto a server that has its roles | the three roles the grants need (`agent_app_rw`, `platform_app_rw`, `platform_migrator`) created, database dropped and restored again | **No error at all**, 16 agent tables |
+
+Two findings, both for `platform-infra` and `platform-db` to decide on, neither fixed here:
+
+1. **A dump carries no roles.** Restoring onto the running stack is clean, because `roles.sql` has already
+   run there. Restoring onto a fresh host is not: the data arrives and the grants do not, so the services
+   would connect and see nothing. A disaster-recovery procedure has to run the roles bootstrap *before*
+   `pg_restore`, and the script's own comment ("Restore: …") does not say so.
+2. **The agent's `langfuse` database is not backed up.** The script dumps `platform`, `keycloak` and
+   `unleash` by name. The local Langfuse keeps its traces in a `langfuse` database on the same server,
+   created by `uv run tasks.py db-role`, and nothing dumps it.
+
+Not run, not verified: no restore onto a real server, no restore of `keycloak` or `unleash`, nothing about
+how long a restore takes with real data, and no test that the agent service runs against a restored
+database (only that the schema and rows are there). The marker, the dumps and the throwaway container were
+removed afterwards.

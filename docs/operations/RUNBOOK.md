@@ -9,7 +9,7 @@ Commands are given for a developer's machine (`uv run tasks.py ...`, container n
 | Question | Where |
 |---|---|
 | Is it up? | `GET /healthz` (the process), `GET /readyz` (the process and the database as `agent_app`; 503 `NOT_READY` otherwise). The gateway stops routing to an instance whose `/readyz` fails |
-| What is it doing? | `docker compose logs -f agent-api`. One JSON object a line, with `request_id`. Never a token, a body or message text. In Grafana, once that branch is merged: `{service="platform-aiagent"}` |
+| What is it doing? | `docker compose logs -f agent-api`. One JSON object a line, with `request_id`. Never a token, a body or message text. In Grafana, with the monitoring profile up: `{service="platform-aiagent"}` |
 | What happened in one conversation? | Its events: `agent.run_event` (also the stream the console reads). Its trace in Langfuse, when tracing is on: session = conversation id, user = the person's id |
 | Who did what? | `GET /api/v1/admin/audit` as a tenant's administrator, or `agent.audit_event`: approvals decided, tools that wrote, memory erased, limits changed |
 | What did it cost? | `GET /api/v1/admin/costs` per tenant; `agent.model_invocation` and `agent.budget_balance` |
@@ -18,12 +18,12 @@ Commands are given for a developer's machine (`uv run tasks.py ...`, container n
 | What is this instance doing in numbers? | Its metrics, on port 9091 inside Docker: `wget -qO- http://platform-aiagent:9091/metrics` from any container on the platform's monitoring network. Not published and not routed by the gateway |
 | Where is a run's trace? | Langfuse, and Grafana when the collector is configured: both hold the same spans under a trace id derived from the run id. `uv run python -c "from agent_platform.cost import trace_of; print(trace_of('<run id>'))"` |
 
-A dashboard and three alert rules for these metrics were written in `platform-infra` on 2026-12-20 and
-are not merged there yet (branch `story/PRODUCTOPS-44-aiagent-observability`): until they are, nothing
-watches this service, and everything below is found by a person or a failing check. That branch also has
-Alloy keep this service's and the model gateway's logs, under the labels `platform-aiagent` and
-`platform-aiagent-gateway`; Langfuse's containers and RAGFlow are left out on purpose. Until it is merged,
-`docker compose logs` is the only way to read them.
+A dashboard (`ai-agent`), three alert rules and the scrape target are in `platform-infra`, merged there on
+2026-12-20 (pull request #19), and Alloy keeps this service's and the model gateway's logs under the labels
+`platform-aiagent` and `platform-aiagent-gateway`; Langfuse's containers and RAGFlow are left out on
+purpose. All of it works only while that repository's `observability` profile is up: without it nothing
+watches this service, `docker compose logs` is the only way to read its logs, and everything below is found
+by a person or a failing check.
 
 What a scrape shows, all of this instance only and all reset by a restart:
 
@@ -161,8 +161,8 @@ The service keeps nothing outside the platform's PostgreSQL except what its appl
 
 ## Known gaps an operator should know
 
-- The dashboard and the alert rules are written but not merged in `platform-infra`, so nothing watches this service yet. An outage is still noticed by a person.
-- The logs reach Loki only once that branch is merged, and they are kept for 72 hours there.
+- No alert has ever been seen firing: the three rules pass promtool's unit tests and nothing more.
+- Logs reach Loki only while the monitoring profile is up, and are kept there for 72 hours.
 - Nothing says that traces are being dropped when Langfuse or the collector is away (`docs/testing/FAILURE_INJECTION.md`).
 - One instance on the stage server: a restart is a gap of up to 30 seconds for runs in flight.
 - No retention for `agent.audit_event`, `agent.run_event` or closed conversations; memory episodes expire after `memory.episode_days` and idempotency keys after a day.

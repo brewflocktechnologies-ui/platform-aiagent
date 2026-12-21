@@ -30,9 +30,9 @@ services:
       # The issuer is the address people sign in at; the keys are fetched over the internal network.
       AUTH_ISSUER: ${AUTH_ISSUER:-http://auth.platform.localhost/realms/platform-dev}
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://platform-keycloak:8080/realms/platform-dev/protocol/openid-connect/certs}
-      # ponytail: the realm has no audience for this API yet, so it accepts the tokens platform-bff obtains
-      # (audience platform-core). Change to the agent's own audience once platform-infra adds it to the realm.
-      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-platform-core}
+      # The realm gives tokens this audience beside platform-core (platform-infra, PRODUCTOPS-52). A stack
+      # whose realm predates that change must set AUTH_AUDIENCE=platform-core until it is merged.
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-platform-aiagent}
       # Empty: the mock model answers. The agent gets the gateway's key and never a provider's (ADR-0012)
       MODEL_GATEWAY_URL: ${MODEL_GATEWAY_URL:-}
       MODEL_GATEWAY_KEY: ${LITELLM_MASTER_KEY:-}

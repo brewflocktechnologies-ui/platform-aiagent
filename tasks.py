@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -600,13 +601,13 @@ def knowledge_up() -> None:
     sh("docker", "compose", "up", "-d", "--wait", "model-gateway", quiet=True)  # it also makes the network
     sh(*RAGFLOW_COMPOSE, "up", "-d", "--wait")
     pem = sh("docker", "exec", "platform-aiagent-ragflow", "cat", "/ragflow/conf/public.pem", quiet=True)
-    need_key = not env.get("RAGFLOW_API_KEY")
+    # bootstrap.py decides whether a key is needed: it can ask the appliance, and we cannot reach it here
     given = (
         os.environ
         | env_file(secrets_file)
-        | {"RAGFLOW_PUBLIC_PEM": pem, "NEED_KEY": "1" if need_key else "0"}
+        | {"RAGFLOW_PUBLIC_PEM": pem, "RAGFLOW_API_KEY": env.get("RAGFLOW_API_KEY", "")}
     )
-    names = ("ADMIN_DEFAULT_PASSWORD", "RAGFLOW_ACCOUNT_PASSWORD", "RAGFLOW_PUBLIC_PEM", "NEED_KEY")
+    names = ("ADMIN_DEFAULT_PASSWORD", "RAGFLOW_ACCOUNT_PASSWORD", "RAGFLOW_PUBLIC_PEM", "RAGFLOW_API_KEY")
     command = ["docker", "compose", "run", "--rm", "--no-deps", "-T", *(x for n in names for x in ("-e", n))]
     done = subprocess.run(  # the values travel in the environment, never on a command line
         [*command, "agent-api", "python", "-"],
@@ -618,11 +619,16 @@ def knowledge_up() -> None:
     )
     if done.returncode:
         sys.exit(done.returncode)
-    if need_key:
-        with (ROOT / ".env").open("a", newline="\n") as f:
-            f.write(
-                f"\nRAGFLOW_URL=http://ragflow:9380\nRAGFLOW_API_KEY={done.stdout.strip().splitlines()[-1]}\n"
-            )
+    made = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
+    if made:
+        # Replace the stale key rather than appending a second one
+        lines = [
+            line
+            for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines()
+            if not line.startswith(("RAGFLOW_URL=", "RAGFLOW_API_KEY="))
+        ]
+        lines += ["RAGFLOW_URL=http://ragflow:9380", f"RAGFLOW_API_KEY={made}"]
+        (ROOT / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         print("wrote RAGFLOW_URL and RAGFLOW_API_KEY to .env")
     sh("docker", "compose", "up", "-d", "--build", "--wait", quiet=True)
     print(
@@ -1200,6 +1206,342 @@ def eval_live() -> None:
     sys.exit(1 if failed else 0)
 
 
+def console_check() -> None:
+    """Live, about a minute: the console's own path. Signs in through the BFF on the console's host, holds a
+    conversation through /bff/agent/..., confirms an approval, and proves the answer arrives while it is
+    being written rather than in one piece at the end. No token ever leaves the BFF (ADR-0014).
+
+    This is the browser's path without a browser: the same origin, the same session cookie, the same calls.
+    Typing the password into a browser is the owner's step, not this one's."""
+    import http.cookiejar
+
+    secrets = env_file(PLATFORM / "INFRA/platform-infra/.env")
+    password = secrets.get("KEYCLOAK_TEST_USER_PASSWORD")
+    if not password:
+        sys.exit("KEYCLOAK_TEST_USER_PASSWORD is not in INFRA/platform-infra/.env")
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def cookie(name: str) -> str:
+        return next((c.value or "" for c in jar if c.name == name), "")
+
+    def call(path: str, body: Any = None, stream: bool = False, wait: float = 30) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", "Origin": HOST}
+        if token := cookie("XSRF-TOKEN"):
+            headers["X-XSRF-TOKEN"] = urllib.parse.unquote(token)
+        if path.startswith("/agent"):
+            headers["X-Tenant-ID"] = SMOKE_TENANT
+        request = urllib.request.Request(HOST + "/bff" + path, data, headers)
+        response = opener.open(request, timeout=wait)
+        return response if stream else (response.status, json.loads(response.read() or b"null"))
+
+    def until(what: str, look: Callable[[], Any], seconds: float = 90) -> Any:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if found := look():
+                return found
+            time.sleep(0.5)
+        sys.exit(f"FAIL  waited in vain for {what}")
+
+    minted = sh(
+        "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+    )
+    results: dict[str, Any] = {}
+    seen: list[tuple[float, str]] = []
+    with member_tenant(minted):
+        # The CSRF cookie is handed out by a read, and a write must carry it back as a header
+        results["the console's host reaches the BFF"] = call("/session")[0] == 200
+        results["it signs a person in there"] = (
+            call("/login", {"username": "admin@example.test", "password": password})[0] == 200
+        )
+        results["the browser holds a session cookie, never a token"] = bool(cookie("XSRF-TOKEN")) and not any(
+            "token" in c.name.lower() and "xsrf" not in c.name.lower() for c in jar
+        )
+        results["the agent answers through the proxy"] = call("/agent/me")[0] == 200
+        conversation = call("/agent/conversations", {"title": "console"})[1]["id"]
+        base = f"/agent/conversations/{conversation}"
+
+        # The answer itself, without the stream: the console can always fall back to reading the messages
+        call(base + "/messages", {"text": "What time is it right now? One short sentence."})
+        said = until("the answer", lambda: (call(base + "/messages")[1] or [])[1:])
+        results["a question is answered"] = bool(said[0]["content"].strip())
+
+        # The stream, measured. Three things make a naive measurement lie: the agent replays a
+        # conversation from its first row on connect, so an older run's events would arrive at once and
+        # its run.completed would end the reading; a request through the gateway costs seconds here, long
+        # enough for a short answer to be over before the reader starts; and a short answer does not take
+        # long enough to spread. So this uses a conversation of its own, opens the stream first, reads it
+        # in its own thread, and asks for an answer the model has to write for a few seconds.
+        fresh = f"/agent/conversations/{call('/agent/conversations', {'title': 'stream'})[1]['id']}"
+        started = time.monotonic()
+        opened = threading.Event()
+
+        def listen() -> None:
+            try:
+                with call(fresh + "/events", stream=True, wait=30) as events:
+                    opened.set()
+                    for raw in events:
+                        line = raw.decode().strip()
+                        if line.startswith("event:"):
+                            seen.append((time.monotonic() - started, line.split(":", 1)[1].strip()))
+                        if seen and seen[-1][1] in ("run.completed", "run.failed"):
+                            return
+            except Exception as error:  # reported, never raised into the check
+                print(f"      the stream never arrived: {type(error).__name__}")
+            finally:
+                opened.set()
+
+        reader = threading.Thread(target=listen, daemon=True)
+        reader.start()
+        opened.wait(30)
+        # Long enough that the model writes for seconds: a stream then spreads, a buffered one is a burst
+        call(
+            fresh + "/messages",
+            {"text": "Write about 200 words on why the sea is salty. Plain prose, no lists."},
+        )
+        reader.join(120)
+        deltas = [at for at, kind in seen if kind == "message.delta"]
+        done = next((at for at, kind in seen if kind == "message.completed"), 0.0)
+        spread = (deltas[-1] - deltas[0]) if len(deltas) > 1 else 0.0
+        results["the answer is streamed"] = len(deltas) > 1
+        results["and it arrives as it is written, not in one burst at the end"] = spread > 0.5
+
+        # The long answer has to be finished before that conversation is used again
+        until("the long answer", lambda: len(call(fresh + "/messages")[1] or []) >= 2)
+
+        # An approval, decided through the proxy as the console decides it
+        call(base + "/messages", {"text": "Please remember that my plan is Team."})
+        waiting = until("the approval", lambda: call("/agent/approvals")[1])
+        results["an approval reaches the browser"] = waiting[0]["tool"] == "memory_write"
+        results["and is decided through the proxy"] = (
+            call(f"/agent/approvals/{waiting[0]['id']}/decision", {"decision": "approve"})[0] == 200
+        )
+        facts = until("the fact", lambda: (call("/agent/memory")[1] or {}).get("facts"))
+        results["the confirmed write happened"] = any(f["value"].lower() == "team" for f in facts)
+
+    if seen:
+        print(f"      events: {', '.join(f'{kind} {at:.1f}s' for at, kind in seen)}")
+    if deltas:
+        print(
+            f"      {len(deltas)} deltas: first at {deltas[0]:.1f}s, last at {deltas[-1]:.1f}s "
+            f"(spread {spread:.1f}s), answer complete at {done:.1f}s"
+        )
+    for name, ok in results.items():
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+    sys.exit(0 if all(results.values()) else 1)
+
+
+E2E_ONE = """
+import json, sys, time, urllib.request as u, urllib.error
+given = json.load(sys.stdin)
+H = {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + given['token'],
+     'X-Tenant-ID': given['tenant']}
+def call(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with u.urlopen(u.Request('http://127.0.0.1:8000/api/v1' + path, data, H), timeout=20) as r:
+            return r.status, json.loads(r.read() or b'null')
+    except urllib.error.HTTPError as e:
+        return e.code, None
+def answered(base, turns):
+    for _ in range(200):
+        time.sleep(0.4)
+        said = call(base + '/messages')[1] or []
+        if len(said) >= turns * 2:
+            return said
+    return said
+out = {}
+out['me'] = call('/me')
+conversation = call('/conversations', {'title': 'e2e'})[1]['id']
+out['conversation'] = conversation
+base = '/conversations/' + conversation
+out['sent'] = call(base + '/messages', {'text': 'What time is it right now?'})[0]
+said = answered(base, 1)
+out['answer'] = said[-1]['content'] if said else ''
+if given['knowledge']:
+    call(base + '/messages', {'text': 'How long does a refund take? Answer from the handbook.'})
+    said = answered(base, 2)
+    out['grounded'] = (said[-1]['content'] if said else '', said[-1].get('sources') or [])
+# The approval is asked for before the restart, and decided after it
+call(base + '/messages', {'text': 'Please remember that my plan is Team.'})
+for _ in range(200):
+    time.sleep(0.4)
+    waiting = call('/approvals')[1] or []
+    if waiting:
+        break
+out['approval'] = waiting[0]['id'] if waiting else None
+out['tool'] = waiting[0]['tool'] if waiting else None
+print(json.dumps(out))
+"""
+
+E2E_TWO = """
+import json, sys, time, urllib.request as u, urllib.error
+given = json.load(sys.stdin)
+H = {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + given['token'],
+     'X-Tenant-ID': given['tenant']}
+def call(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with u.urlopen(u.Request('http://127.0.0.1:8000/api/v1' + path, data, H), timeout=20) as r:
+            return r.status, json.loads(r.read() or b'null')
+    except urllib.error.HTTPError as e:
+        return e.code, None
+base = '/conversations/' + given['conversation']
+out = {}
+# 14 and 15: the conversation and its pending approval are still there after the restart
+out['still_waiting'] = [a['id'] for a in (call('/approvals')[1] or [])]
+before = call(base + '/messages')[1] or []
+out['history'] = [(m['role'], m['content'][:60]) for m in before]
+# 17: decide it, and the run that was paused finishes
+out['decision'] = call('/approvals/' + given['approval'] + '/decision', {'decision': 'approve'})[0]
+for _ in range(200):
+    time.sleep(0.4)
+    said = call(base + '/messages')[1] or []
+    if len(said) > len(before) and said[-1]['role'] == 'ASSISTANT':
+        break
+out['after_decision'] = said[-1]['content'] if said else ''
+out['facts'] = [(f['key'], f['value']) for f in (call('/memory')[1] or {}).get('facts', [])]
+# 14 again, properly: a new turn in the same conversation, which must use what came before
+call(base + '/messages', {'text': 'What is my plan? Answer with one word.'})
+for _ in range(200):
+    time.sleep(0.4)
+    last = call(base + '/messages')[1] or []
+    if len(last) >= len(said) + 2 and last[-1]['role'] == 'ASSISTANT':
+        break
+out['resumed'] = last[-1]['content'] if last else ''
+out['turns'] = len(last)
+print(json.dumps(out))
+"""
+
+
+def e2e() -> None:
+    """The brief's eighteen-step flow in one run, on the real model: a conversation, a tool, the stream,
+    a restart of the service with an approval pending, the resume, and the audit record. About two
+    minutes. The browser steps are the console as it is served, not a browser: docs/RELEASE_READINESS.md.
+    """
+
+    def token() -> str:
+        return sh(
+            "node", str(PLATFORM / "INFRA/platform-infra/tests/chat-setup.mjs"), "token", "admin", quiet=True
+        )
+
+    steps: dict[str, object] = {}
+    knowledge = bool(env_file(ROOT / ".env").get("RAGFLOW_URL")) and running("platform-aiagent-ragflow")
+    first = token()
+    with member_tenant(first):
+        steps["1 every service it needs is up"] = (
+            fetch("/healthz") == 200 and fetch("/readyz") == 200 and running("platform-db-local")
+        )
+        console = sh("curl", "-s", HOST, quiet=True)
+        steps["2 the console is served (not a browser: criterion B)"] = "<title>" in console.lower()
+        if knowledge:
+            # One document for the fixture tenant, so steps 7 and 9 have something to find
+            ingest(
+                SMOKE_TENANT,
+                "customer",
+                "handbook.md",
+                b"# Refunds\n\nA refund reaches the original card within five working days.\n",
+            )
+        given = {"token": first, "tenant": SMOKE_TENANT, "knowledge": knowledge}
+        one = json.loads(
+            sh(
+                "docker",
+                "compose",
+                "exec",
+                "-T",
+                "agent-api",
+                "python",
+                "-c",
+                E2E_ONE,
+                stdin=json.dumps(given),
+                quiet=True,
+            ).splitlines()[-1]
+        )
+        steps["3 a conversation is created"] = bool(one.get("conversation"))
+        steps["4 a question is accepted"] = one.get("sent") == 202
+        steps["5 the token says who, the header which tenant"] = one["me"][0] == 200
+        steps["6 the agent answers"] = bool((one.get("answer") or "").strip())
+        steps["7 knowledge is searched"] = (
+            bool(one.get("grounded", ("", []))[1]) if knowledge else "skipped: RAGFlow is not running"
+        )
+        kinds = sql(
+            "SELECT string_agg(DISTINCT e.type, ', ') FROM agent.run_event e "  # noqa: S608
+            f"JOIN agent.run r ON r.id = e.run_id WHERE r.conversation_id = '{one['conversation']}'"
+        )
+        deltas = sql(
+            "SELECT count(*) FROM agent.run_event e JOIN agent.run r ON r.id = e.run_id "  # noqa: S608
+            f"WHERE r.conversation_id = '{one['conversation']}' AND e.type = 'message.delta'"
+        )
+        steps["8 a permitted tool is called"] = "tool.completed" in (kinds or "")
+        steps["9 the answer is grounded where it should be"] = (
+            bool(one.get("grounded", ("", []))[1]) if knowledge else "skipped: see knowledge-check"
+        )
+        steps["10 the answer was streamed, not posted whole"] = int(deltas or 0) > 1
+        traced = sql(
+            "SELECT count(*) FROM agent.model_invocation i JOIN agent.run r ON r.id = i.run_id "  # noqa: S608
+            f"WHERE r.conversation_id = '{one['conversation']}'"
+        )
+        steps["11 every model call is metered and traceable"] = int(traced or 0) > 0
+        kept = sql(
+            "SELECT count(*) FROM agent_checkpoint.checkpoints c JOIN agent.run r "  # noqa: S608
+            f"ON r.id::text = c.thread_id WHERE r.conversation_id = '{one['conversation']}'"
+        )
+        steps["12 the conversation and its checkpoints are stored"] = int(kept or 0) > 0
+        steps["16 an approval is asked for, before the restart"] = one.get("tool") == "memory_write"
+
+        sh("docker", "compose", "restart", "agent-api", quiet=True)
+        for _ in range(60):
+            if sh("docker", "inspect", "-f", "{{.State.Health.Status}}", "platform-aiagent",
+                  check=False, quiet=True) == "healthy":  # fmt: skip
+                break
+            time.sleep(2)
+        steps["13 the service is restarted and comes back"] = fetch("/readyz") == 200
+
+        given = {"token": token(), "tenant": SMOKE_TENANT, "conversation": one["conversation"],
+                 "approval": one["approval"]}  # fmt: skip
+        two = json.loads(
+            sh(
+                "docker",
+                "compose",
+                "exec",
+                "-T",
+                "agent-api",
+                "python",
+                "-c",
+                E2E_TWO,
+                stdin=json.dumps(given),
+                quiet=True,
+            ).splitlines()[-1]
+        )
+        steps["14 the conversation is resumed, with its history"] = len(two["history"]) >= 2
+        steps["15 the history is in order, question then answer"] = [r for r, _ in two["history"][:2]] == [
+            "USER",
+            "ASSISTANT",
+        ]
+        steps["17 the approval outlived the restart and is decided"] = (
+            one["approval"] in two["still_waiting"] and two["decision"] == 200
+        )
+        steps["18 the confirmed write happened"] = any(v.lower() == "team" for _, v in two["facts"])
+        audit = sql(
+            "SELECT string_agg(DISTINCT action, ', ') FROM agent.audit_event "  # noqa: S608
+            f"WHERE tenant_id = '{SMOKE_TENANT}'"
+        )
+        steps["18 and it is on the audit record"] = "approval.approved" in (audit or "") and (
+            "tool.executed" in (audit or "")
+        )
+        steps["and a later turn uses what came before"] = "team" in two["resumed"].lower()
+    print(f"      events: {kinds}")
+    print(f"      audit: {audit}")
+    print(f"      answer: {one['answer'][:120]!r}")
+    print(f"      after the approval: {two['after_decision'][:120]!r}")
+    print(f"      later turn: {two['resumed'][:120]!r}  (turns: {two['turns']})")
+    for name, ok in steps.items():
+        mark = "ok  " if ok is True else ("skip" if isinstance(ok, str) else "FAIL")
+        print(f"{mark}  {name}" + (f": {ok}" if isinstance(ok, str) else ""))
+    sys.exit(0 if all(v is True or isinstance(v, str) for v in steps.values()) else 1)
+
+
 LOAD_TALK = """
 import collections, json, sys, threading, time, urllib.request as u, urllib.error as e
 given = json.loads(sys.stdin.read())
@@ -1513,6 +1855,8 @@ if __name__ == "__main__":
             reconcile,
             eval_live,
             load,
+            e2e,
+            console_check,
             mcp_check,
             openapi,
         )
