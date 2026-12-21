@@ -619,3 +619,92 @@ Not run, not verified: no restore onto a real server, no restore of `keycloak` o
 how long a restore takes with real data, and no test that the agent service runs against a restored
 database (only that the schema and rows are there). The marker, the dumps and the throwaway container were
 removed afterwards.
+
+## Phase 6, fourth slice: five open items closed or measured, 2026-12-21
+
+Five things the release-readiness report listed as open were taken one at a time. Two are now done, two
+are done with their claims corrected, and one turned out not to be fixable in this repository.
+
+### The gateway's own cost figure (cost test #17): not reachable, and now for a measured reason
+
+`include_response_headers=True` on the real client against the running gateway (LiteLLM 1.108.33):
+
+| Path | `x-litellm-response-cost` |
+|---|---|
+| `ainvoke` (not streaming) | `3.4e-06`, with input and output broken out |
+| `astream` (what the agent does) | absent; every cost header reads `0.0` |
+
+The headers precede the first byte, so a streamed answer cannot carry a cost that is not yet known. The
+agent streams every answer, so there is no switch to turn on. `x-litellm-call-id` *is* present while
+streaming and would let a future reconciliation join by id, but the ledger has no column for it. The
+gateway half still needs LiteLLM's spend log and its `litellm` database, which `platform-db` owns.
+Recorded in `docs/testing/COST_TESTING.md`, "The gateway's own figure".
+
+### The cost report in the console: built and checked live
+
+A Costs view in `ui/`, built against the real response shape (`GET /admin/costs`, money as decimal
+strings, `by_day` already grouped by day, model and outcome). `console-check` grew two steps and is now
+**13 of 13**: a member is refused 403 (the state most people see, which the view handles with a plain
+message), and after the fixture membership is promoted to `TENANT_ADMIN` the report comes back with every
+field the view reads, carrying that conversation's own spend — 0.00197260 today, 0.02165324 projected.
+The served page was then read in a browser: the section, the 1-to-90 day input, both tables, no inline
+handler and no console error. Nobody signed in by hand; that is still criterion B's last mile.
+
+### An alert firing: done, end to end
+
+`USER_DAILY_BUDGET=0.0000001`, three questions, each refused. `agent_budget_refused_total{scope="USER"}`
+reached 3 on the agent's own `/metrics`; Prometheus (platform-infra's `observability` profile, scraping
+`platform-aiagent:9091`) moved **`AgentBudgetRefusals` to `firing`** within 5 s, and Alertmanager showed
+it active with its summary rendered, scope `USER`. The budget was restored afterwards.
+`AgentWorkFailing` and `AgentRunsFailing` remain promtool tests only. One alert of three has now been
+seen on real data.
+
+### The four failure rows that were only read from the code: all injected
+
+| Row | What was done | Result |
+|---|---|---|
+| The local MCP server | Its command replaced with a module that does not exist, against the real `discover` inside the running container | Server present → both tools; away → `mcp_server_unavailable`, zero tools; one pin changed → `mcp_tool_changed`, the other tool still offered |
+| The model provider (429) | A local endpoint answering 429 as the first model of the chain, behind the real client and the real `Router` | Every model refusing → 3 attempts, gaps **2.0 s and 4.0 s**, then `ModelUnavailable`, 6.0 s; with a real model behind it → the same 3 attempts, then the gateway answered, 7.6 s |
+| Keycloak | `docker stop platform-keycloak` | **The file's claim was wrong.** Keys are cached by `kid`: a warm instance kept answering 200 with Keycloak stopped. Only a cold instance (agent restarted, Keycloak still down) refused, 401. Recovered in 10 s |
+| Traefik | `docker stop platform-traefik` | No published port (`docker port` empty); console 200 → no answer at all → 200 again 3 s after starting it, while the service answered 200 on its own loopback throughout |
+
+LiteLLM's own `rpm: 1` was tried first for the 429 and does not limit a single deployment in memory: 3 of
+3 calls answered. `docs/testing/FAILURE_INJECTION.md` now has no row marked "not injected".
+
+### The independent re-check of the run lifecycle
+
+An agent with no part in writing the code traced the six invariants of the fourth round of fixes. All six
+confirmed, and no counter-example for the lock order after tracing ten paths including two candidates it
+chased and discarded.
+
+**Its headline finding was wrong, which is worth recording.** It reported a BLOCKER: two `except A, B:`
+clauses (`runtime/agent.py:93`, `api/routes.py:197`) that would be syntax errors, concluding that nothing
+in the repository imports and that no test run could have passed. Both lines are real, but
+[PEP 758](https://peps.python.org/pep-0758/) makes unparenthesised `except A, B:` valid in **Python 3.14**,
+which this service targets. `ast.parse` under the project's own interpreter reports no syntax error in any
+file under `src/`, and 253 tests pass. The reviewer had run `ast.parse` under a different Python.
+
+Three of its remaining findings were fixed, each with a test that fails without the fix (verified by
+stashing the fix and re-running: 3 failed, then 3 passed):
+
+| Fixed | What it was |
+|---|---|
+| `runtime/graph.py` — `LeaseLost` and a database away now propagate out of `execute_tools` | A bare `except Exception` wrapped the writing-tool block including `segment.write()`, so a lost lease or a database blip became `"The tool failed: …"` in the model's context and could be checkpointed. ADR-0006 says the executor concludes nothing and stops. Test: `test_a_database_away_at_the_write_is_not_turned_into_a_tool_failure` |
+| `runtime/lifecycle.py` — `kick` never raises | The route awaits it after the transaction has committed, so a `PoolTimeout` there turned a created run into a 500 and the client's retry into a 409. Test: `test_a_kick_that_cannot_reach_the_database_does_not_fail_the_request` |
+| `runtime/lifecycle.py` — a cancel landing during the pause is counted | `ended` was read before `segment.write()` refreshed `cancel_requested`, so such a run ended correctly but was never counted. Test: `test_a_cancel_arriving_while_the_run_pauses_is_counted_as_a_run_that_ended` |
+
+Four findings are recorded and left, with the reason, under "Open items from review" in
+`docs/PROJECT_STATUS.md`.
+
+### Commands and outcomes
+
+| Command | Outcome |
+|---|---|
+| `uv run tasks.py check` | exit 0, after one file needed reformatting |
+| `uv run tasks.py test` | **253 passed** in 178 s (250 before, plus the three above) |
+| `uv run tasks.py console-check` | **13 of 13**; 7 `message.delta` frames, first 8.4 s, last 9.4 s |
+
+Not run, not verified: no browser sign-in by hand; the other two alert rules have not fired; the MCP row
+was injected at the registry, not by restarting the service with a broken server, so "the rest of the
+agent is unaffected" is shown one level below the service; nothing ran on a server. The monitoring stack
+and the agent's `compose.monitoring.yaml` were left running.

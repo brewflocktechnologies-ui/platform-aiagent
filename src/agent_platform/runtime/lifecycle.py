@@ -95,7 +95,15 @@ class Runs:
 
     async def kick(self, tenant_id: UUID, run_id: UUID) -> bool:
         """Try to execute a run now instead of waiting for the sweep. Safe to call from anywhere: the claim
-        decides who executes."""
+        decides who executes. It never raises: the work is already recorded and due, so a database away
+        here costs a few seconds of waiting, and must not turn a created run into a failed request."""
+        try:
+            return await self._kick(tenant_id, run_id)
+        except Exception as error:
+            log.warning("kick_failed", run=str(run_id), error=type(error).__name__)
+            return False
+
+    async def _kick(self, tenant_id: UUID, run_id: UUID) -> bool:
         if self._waiting or self._full():
             self._waiting = True
             self._wake.set()
@@ -283,12 +291,13 @@ class Runs:
             await runs.emit(conn, mine.tenant_id, mine.conversation_id, mine.run_id, kind, payload)
 
         # A run that pauses has not ended, and is concluded again when it resumes: only what ends is
-        # counted. One asked to stop while it was pausing ends here, cancelled
+        # counted. One asked to stop while it was pausing ends here, cancelled. `cancel_requested` is
+        # read inside the write, where the guard has just refreshed it: read before, a cancel arriving
+        # in between ended the run without being counted
         ended = outcome.kind if outcome.kind != "paused" else None
-        if outcome.kind == "paused" and segment.cancel_requested:
-            ended = "cancelled"
         async with segment.write() as conn:
             if outcome.kind == "paused" and segment.cancel_requested:
+                ended = "cancelled"
                 # Asked to stop while it was reaching the approval: it must not sit waiting for a day
                 await runs.end_cancelled(conn, mine.tenant_id, mine.conversation_id, mine.run_id, spent_ms)
             elif outcome.kind == "paused":

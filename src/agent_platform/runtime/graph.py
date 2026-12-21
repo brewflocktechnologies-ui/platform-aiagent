@@ -26,8 +26,9 @@ from agent_platform.models.router import ModelUnavailable, Router
 from agent_platform.observability import metrics, tracing
 from agent_platform.observability.logging import log
 from agent_platform.persistence import conversations, ledger, memory, runs
-from agent_platform.persistence.db import Pool, tenant_transaction
+from agent_platform.persistence.db import Pool, Unavailable, tenant_transaction
 from agent_platform.persistence.ledger import BudgetExceeded
+from agent_platform.persistence.runs import LeaseLost
 from agent_platform.runtime import prompts
 from agent_platform.runtime.lifecycle import Segment
 from agent_platform.safety import SECRETS, StreamFilter, sanitise
@@ -332,6 +333,11 @@ def build(deps: Deps) -> StateGraph[State]:
                             numbered.append((known["n"], known["document"], text))
                         result = prompts.passages(numbered)
                     content, status = str(result), "success"
+                except (LeaseLost, *Unavailable):
+                    # Not the tool's failure and not the run's (ADR-0006): a lost lease or a database
+                    # away must stop the executor, so that the run is recovered and the step runs again.
+                    # Swallowed into a tool result, the model would be told the tool failed, for good.
+                    raise
                 except Exception as error:
                     content, status = f"The tool failed: {type(error).__name__}", "error"
                 traced.end(output=content, error=None if status == "success" else content)

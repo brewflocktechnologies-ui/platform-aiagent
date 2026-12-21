@@ -1,6 +1,7 @@
 # Project status
 
-Updated: 2026-12-20, Phase 6 (final verification) started; Phase 5 complete except the restore test, which the platform owns.
+Updated: 2026-12-21. Phase 6 (final verification) done but for two criteria (B's last mile, N). Phases 1 to 5 are built, the
+four cross-repository pull requests are merged, and this repository's work is on its `dev`.
 
 ## Current phase
 
@@ -8,9 +9,9 @@ Updated: 2026-12-20, Phase 6 (final verification) started; Phase 5 complete exce
 
 | Piece | Where | State |
 |---|---|---|
-| Every acceptance criterion of the brief marked with its evidence | `docs/RELEASE_READINESS.md` | Written: A to Q and the eleven cost criteria. Not met: B (no browser sign-in), N (never run on a server), the gateway's spend log, cost reports in a UI |
+| Every acceptance criterion of the brief marked with its evidence | `docs/RELEASE_READINESS.md` | Written: A to Q and the eleven cost criteria. Not met: B's last mile (nobody has typed the password by hand; the path itself is proven), N (never run on a server), the gateway's spend log, cost reports in a UI |
 | The console's path, end to end | `uv run tasks.py console-check` | **10 of 10 on 2026-12-21**: sign-in on the console's host, the proxy, a question answered, the answer streamed (7 frames over 3.7 s), an approval raised, decided and written. The gateway route and audience are `platform-infra` #20; the proxy and its streaming are `platform-bff` #5 |
-| The console's chat | `ui/` | Built 2026-12-20: conversations, messages, the stream read with `fetch` (not `EventSource`, which cannot send the tenant header), approvals, and sign-out. Verified only as far as it can be: it is served, it renders, it reports that sign-in is unavailable on this host. The rest waits on PRODUCTOPS-52 |
+| The console's chat | `ui/` | Built 2026-12-20: conversations, messages, the stream read with `fetch` (not `EventSource`, which cannot send the tenant header), approvals, and sign-out. Signs in and converses through the BFF since 2026-12-21 (`console-check` 10 of 10). The workspace id is typed into a field and kept in `localStorage`: there is no memberships API to fill a picker from |
 | The brief's eighteen-step end-to-end flow as one command | `uv run tasks.py e2e` | 20 of 20 on the real model with RAGFlow, 2026-12-20. It also proved that an approval survives a restart. It does not go through a browser |
 | Clean-room run: empty database, clean volumes | `docs/testing/TEST_REPORT.md` | **Done, 2026-12-20**: eleven volumes removed, 213 DDL and 15 DML migrations applied to an empty database from `platform-db`'s `dev`, the realm rebuilt, then `doctor`, `db-role`, `up`, `smoke`, 250 tests and `e2e` 20 of 20. It found one defect, now fixed: `knowledge-up` kept an API key a wiped appliance no longer accepts |
 | Release-readiness report | `docs/RELEASE_READINESS.md` | Written, with the verdict: not ready, and not claimed to be |
@@ -28,7 +29,7 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 
 | Piece | Where | State |
 |---|---|---|
-| Cost report for a tenant's administrator: per day, model, outcome and person; today carried to the end of the day | `GET /admin/costs`, `ledger.report` | Built, tested. Not in the console (it waits on the BFF route) |
+| Cost report for a tenant's administrator: per day, model, outcome and person; today carried to the end of the day | `GET /admin/costs`, `ledger.report`, the Costs view in `ui/` | Built, tested, and in the console since 2026-12-21: live through the BFF (`console-check` 13 of 13), refusing a member with a plain message and showing an administrator the real figures |
 | Reconciliation of the ledger with Langfuse, by run | `cost.reconcile`, `tasks.py reconcile`, inside `trace-check` | Built; live: 1 run in both, 0 differences |
 | Downgrade over a soft limit | `ledger.over_soft`, graph state `thrifty`, event `model.downgraded` | Built, tested on the mock model; not run on real models |
 | A request refused as invalid goes to no other model | `router.our_fault` | Built, tested |
@@ -39,11 +40,11 @@ Phase 1 (foundation) is as recorded in the test report; its three open items sti
 
 | Evidence required by the roadmap | Status |
 |---|---|
-| Cost tests 1 to 17 | **Met except #17's gateway half** |
+| Cost tests 1 to 17 | **Met except #17's gateway half**, which was measured on 2026-12-21 and is not reachable: the gateway returns its cost in a header only when not streaming, and the agent always streams (`docs/testing/COST_TESTING.md`) |
 | Load baselines and capacity limits | **Met on the mock model, one instance, one machine**: `uv run tasks.py load`, results and limits in `docs/testing/LOAD_TEST.md`. It found three defects, all fixed: the limit of executing runs was passed when messages arrived together, queued runs were not taken in order of arrival, and a message being queued could deadlock with the sweep (a second deadlock of the same shape, over a budget hold being reaped, was then found by reading and fixed too). Not measured on a real model or a server |
 | Restore test output | **Met for this service's data**: a backup taken with `platform-infra`'s `scripts/backup-postgres.sh` on 2026-12-20 restored the agent's schema, its 16 tables and its rows into a throwaway server, clean once the roles existed. It found two gaps for the platform to close: a dump carries no roles, and the `langfuse` database is not dumped. Not restored onto a real server |
-| Failure-injection results | **Met for the table, partly for the injections**: `docs/testing/FAILURE_INJECTION.md` lists every dependency and what happens without it. Six rows were injected (database, model gateway, RAGFlow, Langfuse, collector, a killed instance); four are read from the code and say so (Keycloak, the MCP server, the provider's quota, Traefik). No slow dependency was injected |
-| OpenTelemetry, dashboards, alerts | **Met, both halves** | Spans go to the platform's collector (`compose.monitoring.yaml`), seen live in Tempo; six metrics on port 9091, scraped live from the Prometheus container. What reads them is merged in `platform-infra` (pull request #19): the scrape target, a thirteen-panel dashboard, three alert rules with promtool tests, and this service's and the gateway's logs in Loki. No alert has been seen firing |
+| Failure-injection results | **Met, every row injected (2026-12-21)**: `docs/testing/FAILURE_INJECTION.md` lists every dependency and what happens without it. All ten rows are now injected: the six of 2026-12-20 (database, model gateway, RAGFlow, Langfuse, collector, a killed instance) and on 2026-12-21 Keycloak, the MCP server, a 429 from the provider and Traefik. Keycloak's row disproved what the file claimed: keys are cached by `kid`, so only a cold instance refuses. No slow dependency was injected |
+| OpenTelemetry, dashboards, alerts | **Met, and one alert seen firing** | Spans go to the platform's collector (`compose.monitoring.yaml`), seen live in Tempo; six metrics on port 9091, scraped live from the Prometheus container. What reads them is merged in `platform-infra` (pull request #19): the scrape target, a thirteen-panel dashboard, three alert rules with promtool tests, and this service's and the gateway's logs in Loki. On 2026-12-21 `AgentBudgetRefusals` was driven to firing on real data and reached Alertmanager; the other two rules are promtool tests only |
 | Golden dataset, live evaluation run | **Met**: 29 of 29 live on 2026-12-19 (`evals/results/2026-12-19.json`). Not pushed to Langfuse as a dataset run; no model judge |
 | Production Compose override, runbook, deployment guide | **Written, not exercised**: `compose.stage.yaml` (merges, checked in `tasks.py check`), `docs/operations/DEPLOYMENT.md`, `docs/operations/RUNBOOK.md`. Nothing has run on a server; the guide lists six open prerequisites in other repositories |
 | The other three cost documents | **Written** from the code as built: `docs/architecture/MODEL_ROUTING.md`, `docs/architecture/BUDGET_ENFORCEMENT.md`, `docs/operations/MODEL_PRICING.md`, each with what is not built |
@@ -218,7 +219,8 @@ The technology assessment is spread over the research report (versions, maintena
 | Cross-checks by the two writer agents | Three contradictions between ADRs; four ADR statements at odds with the findings | Fixed |
 | Independent review | 4 blockers, 11 major, 2 minor. Verdict: ready after fixing blockers | All addressed; ADR-0006, 0011, 0013, 0014 rewritten; ADR-0012 changed so the agent, not the proxy, owns retries and fallback; dedicated database login; console behind the BFF |
 | Verification of the fixes | 5 resolved, 11 partly; 2 blockers remaining (work-row lifecycle; two approvals in one batch), 6 major, 4 minor | All addressed: run statuses and claim predicate, work rows deleted only on completion, resume only when no approval is pending, one checkpoint thread per run, cancel semantics, single emitter of tool results |
-| Re-check against ten failure scenarios | 6 handled; 2 blockers (a decision arriving while the run is still pausing; a held reservation reused after a crash, paying the provider twice with one ledger entry); 3 smaller gaps | All addressed in ADR-0001, 0006, 0011, 0013. **These last fixes have not been re-checked by an independent agent** |
+| Re-check against ten failure scenarios | 6 handled; 2 blockers (a decision arriving while the run is still pausing; a held reservation reused after a crash, paying the provider twice with one ledger entry); 3 smaller gaps | All addressed in ADR-0001, 0006, 0011, 0013 |
+| Independent re-check of the fourth round, 2026-12-21 | 1 "blocker" that was wrong, 1 major, 5 minor. All six claimed invariants confirmed by tracing, no counter-example for the lock order | The major and two minor are fixed with tests that fail without the fix; the rest recorded below |
 
 ## Gate result: Phase 0 (historical)
 
@@ -228,13 +230,22 @@ The technology assessment is spread over the research report (versions, maintena
 | Every material change to the PRD or brief has an ADR | Met, as far as the independent review could find |
 | Independent review done and findings addressed | Met for three rounds; the fixes of the third are not independently re-checked |
 | Owner decisions D1 to D5 (roadmap) | D1 decided (platform member). D2 to D5 run on their defaults |
-| Sign-off of cross-repository requests by their owners (`platform-db`, `platform-infra`, `platform-bff`) | **Not met: not yet raised** |
+| Sign-off of cross-repository requests by their owners (`platform-db`, `platform-infra`, `platform-bff`) | **Met, 2026-12-21**: `platform-db` #19, `platform-infra` #19 and #20, `platform-bff` #5, all merged |
 
 Phase 1 does not start until D1 is decided: it determines the Compose files, schema delivery and sign-in.
 
 ## Open items from review
 
-The run lifecycle was the part three review rounds kept finding faults in. It is now implemented and passes the scenarios listed then: kill at every step boundary; decision before, during and after the pause; two approvals in one batch; double decision; decide racing expiry and cancel; two executors on one run; crash between provider response and settle. An independent review of this code on 2026-12-19 found seven defects, all fixed with tests (test report). Still not covered: the approval rules of ADR-0011 for who may decide (Phase 4); edit of an approval.
+The fourth round of fixes was re-checked independently on 2026-12-21 (see the table above and `docs/testing/TEST_REPORT.md`). The run lifecycle was the part three review rounds kept finding faults in. It is now implemented and passes the scenarios listed then: kill at every step boundary; decision before, during and after the pause; two approvals in one batch; double decision; decide racing expiry and cancel; two executors on one run; crash between provider response and settle. An independent review of this code on 2026-12-19 found seven defects, all fixed with tests (test report). Still not covered: the approval rules of ADR-0011 for who may decide (Phase 4); edit of an approval.
+
+**Open from the fourth-round re-check** (2026-12-21), none of them fixed:
+
+| Finding | Why it is left |
+|---|---|
+| An approval's `APPROVAL_EXPIRY` work row is not deleted when the person decides; the sweep removes it when its 24-hour `due_at` arrives and finds the approval no longer pending | Harmless (`expire` is a compare-and-set on `PENDING`) but a literal exception to "a work row is deleted with the fact that completes it": one row per approval lives for a day |
+| `db_pool_max` 10 against `max_active_runs` 8 plus the sweeper and every API request: sustained pool pressure does not only slow runs, a `PoolTimeout` costs a recovery and three of them fail the run | A sizing judgement, not a defect; the load test did not reach it |
+| `_spawn` overwrites `self._tasks[run_id]` unconditionally, so an instance that re-claimed a run whose lease it had let expire would lose the first task's handle and not cancel it on shutdown | Writes are refused by the guard, so correctness holds; the reviewer could not construct the path and called its reachability a guess |
+| `APPROVAL_EXPIRY` has no lock-order test of its own, though `RECOVER` and `RESERVATION_REAP` both have one | A gap in cover, not behaviour |
 
 Known shortcuts, each marked `ponytail:` in the code: read tools are run again on a replay; the reservation's worst case is estimated from characters; no `Retry-After` header on 429.
 
@@ -244,8 +255,10 @@ For finishing Phase 2:
 
 1. Nothing blocks tracing or the model any more: Gemini answers through the gateway and traces go to a local Langfuse. Classification and summary calls are possible and not built.
 2. Tracing: decided 2026-12-19, Langfuse Cloud (Hobby); waiting for its keys in `.env`. RAGFlow runs locally (Phase 3) and needs Docker to have about 16 GiB; it has 11.5 GiB. Business read tools are deferred by the owner.
-3. The console cannot sign in until `platform-infra` and `platform-bff` change.
-4. Committed on 2026-12-19 as PRODUCTOPS-28, here and in `platform-db`, on branch `story/PRODUCTOPS-28` in each. Nothing is pushed, and this repository has no remote yet.
+3. The console signs in: `platform-infra` #20 routes `/bff/**` on the agent's host and gives this API its own audience,
+   `platform-bff` #5 proxies to it. Both merged 2026-12-21; `console-check` is 10 of 10.
+4. This repository has a remote (`brewflocktechnologies-ui/platform-aiagent`, public) and its work is merged into `dev`
+   as pull request #1. `platform-db`'s schema is merged as its #19.
 
 ## Open risks
 
@@ -273,7 +286,11 @@ The consolidated list is in the research report, section 6. Items that gate a ph
 
 ## Test status
 
-250 tests, all passing, on 2026-12-20 (144 unit, 106 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+253 tests, all passing, on 2026-12-21 (144 unit, 109 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+
+CI runs `static`, `integration` and `image` on every pull request. Its first run, on #1, failed in the `integration` job at
+`actions/checkout`: the workflow asked for a `PLATFORM_DB_TOKEN` secret that does not exist, and platform-db is public, so
+none is needed. Fixed on `story/ci-platform-db-checkout`; the job has not yet been seen passing.
 
 ## Architecture decisions
 
@@ -283,6 +300,8 @@ Index: `docs/adr/README.md`. Nineteen accepted; ADR-0002 by the owner on 2026-12
 
 1. Phase 4, what is left: the three partly covered threats of `docs/security/THREAT_TESTS.md`. `ticket.create` and `handoff.escalate` wait for the decision on platform-core data.
 2a. The rest of knowledge: an ingestion API, PDF and longer documents in the evaluation corpus.
-3. Owner: push `platform-db` (`story/PRODUCTOPS-28`, V45 to V63) and raise its pull request; a remote for this repository.
-4. Other repositories: the BFF route and gateway route for the console chat (`platform-bff`, `platform-infra`); whether RAGFlow's and Langfuse's stores stay in this repository's Compose files.
+3. Green CI: the `integration` job has never completed, so nothing here is proven on a runner, only on this machine.
+4. Criterion B's last mile (a person signing in with their own hands) and N (nothing has run on a server).
+5. Owner: whether RAGFlow's and Langfuse's stores stay in this repository's Compose files. Two backup gaps belong to
+   `platform-infra` and have no work item: a dump carries no roles, and the `langfuse` database is not dumped.
 5. A reranker for RAGFlow, if a provider for one is chosen: it is what would make the evidence floor reliable.

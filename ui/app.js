@@ -194,6 +194,74 @@ function apply(event, live) {
   }
 }
 
+// --- costs ---------------------------------------------------------------------------------------------
+
+// Money arrives as a decimal string the API has already formatted (routes.Money); it is only ever read into
+// textContent, never parsed: a float would round what a ledger must not round.
+function table(into, headings, rows, cells) {
+  clear(into);
+  const head = into.createTHead().insertRow();
+  for (const heading of headings) {
+    const th = document.createElement('th');
+    th.textContent = heading;
+    head.append(th);
+  }
+  const body = into.createTBody();
+  for (const one of rows) {
+    const line = body.insertRow();
+    for (const cell of cells(one)) line.insertCell().textContent = String(cell ?? '');
+  }
+}
+
+function facts(into, pairs) {
+  clear(into);
+  for (const [term, value] of pairs) {
+    const dt = document.createElement('dt');
+    dt.textContent = term;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    into.append(dt, dd);
+  }
+}
+
+async function costs() {
+  const days = $('costs-days').value;
+  $('costs-report').hidden = true;
+  $('costs-state').textContent = 'Loading the cost report…';
+  const response = await agent(`/admin/costs?days=${encodeURIComponent(days)}`).catch(() => null);
+  if (!response) return void ($('costs-state').textContent = 'The cost report could not be reached.');
+  if (response.status === 401) return void (await start());
+  if (response.status === 403) {
+    $('costs-state').textContent = 'This report needs the admin permission in this workspace.';
+    return;
+  }
+  if (!response.ok) {
+    const failed = await body(response);
+    $('costs-state').textContent =
+      `The cost report failed: ${failed?.title ?? `request failed (${response.status})`}`;
+    return;
+  }
+  const report = await response.json();
+  facts($('costs-today'), [
+    ['Spent today', report.spent_today],
+    [`Projected for today${report.over_limit_projected ? ' (over the limit)' : ''}`, report.projected_today],
+    ['Daily hard limit', report.hard_limit],
+  ]);
+  table(
+    $('costs-by-day'),
+    ['Day', 'Model', 'Outcome', 'Calls', 'Input', 'Output', 'Cached', 'Cost'],
+    report.by_day ?? [],
+    (r) => [r.day, r.model, r.status, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cost],
+  );
+  table($('costs-by-person'), ['Person', 'Runs', 'Calls', 'Cost'], report.by_person ?? [],
+    (r) => [r.user_id, r.runs, r.calls, r.cost]);
+  const spent = (report.by_day ?? []).length > 0;
+  $('costs-state').textContent = spent
+    ? `The last ${report.days} days, today included.`
+    : `Nothing spent in the last ${report.days} days.`;
+  $('costs-report').hidden = !spent;
+}
+
 // --- what the person does ------------------------------------------------------------------------------
 
 $('sign-in').addEventListener('submit', async (event) => {
@@ -216,6 +284,8 @@ $('pick-tenant').addEventListener('submit', async (event) => {
   say('');
   tenant = $('tenant').value.trim();
   localStorage.setItem('tenant', tenant);
+  $('costs-report').hidden = true;
+  $('costs-state').textContent = '';
   try {
     await ask('/me');
     $('workspace').hidden = false;
@@ -225,6 +295,10 @@ $('pick-tenant').addEventListener('submit', async (event) => {
     say(`That workspace is not open to you: ${error.message}`);
   }
 });
+
+$('load-costs').addEventListener('click', () => void costs().catch((error) => {
+  $('costs-state').textContent = `The cost report failed: ${error.message}`;
+}));
 
 $('new-conversation').addEventListener('click', async () => {
   say('');

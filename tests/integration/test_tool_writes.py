@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg import OperationalError
 
 from agent_platform.persistence import memory, runs
 from agent_platform.persistence.db import Pool, Principal, tenant_transaction
@@ -179,5 +180,40 @@ def test_t19_the_service_cannot_rewrite_its_own_records(stack: Any) -> None:
         # and another tenant does not read it
         async with tenant_transaction(pool, B) as conn:
             assert await audit.recent(conn, A) == [] and await audit.recent(conn, B) == []
+
+    stack(work)
+
+
+def test_a_database_away_at_the_write_is_not_turned_into_a_tool_failure(
+    stack: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0006: a database failure is not the run's failure and not the tool's. Caught as any other
+    error, it would reach the model as "the tool failed" and be checkpointed, for good."""
+
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent())
+        run_id, asked = await waiting(pool, executor)
+        async with tenant_transaction(pool, A) as conn:
+            await runs.decide_as(conn, WHO, asked, "APPROVED")
+
+        async def away(*_: Any, **__: Any) -> None:
+            raise OperationalError("the connection is gone")
+
+        # Inside `async with segment.write()`, in the branch that runs a tool which writes
+        monkeypatch.setattr("agent_platform.persistence.runs.stored_result", away)
+        with pytest.raises(OperationalError):
+            await agent()(Segment(pool, await dead_claim(pool, run_id)))
+        monkeypatch.undo()
+
+        # Nothing was concluded and nothing was written: another executor runs the step again
+        assert await status(pool, run_id) == "RUNNING"
+        async with tenant_transaction(pool, A) as conn:
+            assert await memory.facts(conn, A, ALICE) == []
+        await lease_runs_out(pool, run_id)
+        await settle(executor, 1)
+        assert await status(pool, run_id) == "COMPLETED"
+        assert "The tool failed" not in (await answers(pool, run_id))[0]
+        async with tenant_transaction(pool, A) as conn:
+            assert [(f.value, f.version) for f in await memory.facts(conn, A, ALICE)] == [("Team", 1)]
 
     stack(work)
