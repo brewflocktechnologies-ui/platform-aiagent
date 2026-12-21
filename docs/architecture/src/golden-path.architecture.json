@@ -1,0 +1,793 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "platform-aiagent: the AI agent service and its golden path",
+    "output": ".archify/explainer-aiagent-anatomy-20261221-0310/golden-path.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/brewflocktechnologies-ui/platform-aiagent.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "c052e01b674ddb06af4f49c479fdc9389a675ee8"
+    },
+    "views": [
+      {
+        "id": "golden-path",
+        "label": "Golden path: a question answered",
+        "focus": [
+          "person",
+          "console",
+          "traefik",
+          "bff",
+          "api",
+          "runs",
+          "graph",
+          "router",
+          "gateway",
+          "gemini"
+        ],
+        "note": "Browser to provider and back. The API only queues the run; an executor claims it and the graph answers."
+      },
+      {
+        "id": "who-you-are",
+        "label": "Who the person is",
+        "focus": [
+          "console",
+          "bff",
+          "keycloak",
+          "api",
+          "pgcore"
+        ],
+        "note": "The token says who. The tenant is a request header the database checks, never a claim in the token."
+      },
+      {
+        "id": "knowledge-and-tools",
+        "label": "What it knows and can do",
+        "focus": [
+          "graph",
+          "tools",
+          "ragflow",
+          "mcp",
+          "ckpt"
+        ],
+        "note": "Tool results come from one place. Knowledge datasets come from the run's tenant, never from a request."
+      },
+      {
+        "id": "money",
+        "label": "What every call costs",
+        "focus": [
+          "router",
+          "ledger",
+          "gateway",
+          "gemini"
+        ],
+        "note": "Held before the attempt, settled after it. A model with no price in agents/prices.yaml is not called."
+      },
+      {
+        "id": "operations",
+        "label": "What an operator sees",
+        "focus": [
+          "prom",
+          "langfuse",
+          "api",
+          "runs"
+        ],
+        "note": "Metrics are pulled from the agent's own port; traces are pushed as Langfuse generations."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "person",
+      "type": "external",
+      "label": "Support agent",
+      "sublabel": "browser",
+      "icon": "person",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "console",
+      "type": "frontend",
+      "label": "Console",
+      "sublabel": "static HTML/CSS/JS",
+      "tag": "no framework",
+      "pos": [
+        300,
+        40
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "ui/app.js",
+          "line": 15,
+          "end_line": 26,
+          "label": "every call goes through /bff"
+        },
+        {
+          "path": "src/agent_platform/api/app.py",
+          "line": 138,
+          "end_line": 140,
+          "label": "served as static files"
+        }
+      ]
+    },
+    {
+      "id": "traefik",
+      "type": "cloud",
+      "label": "Traefik",
+      "sublabel": "agent.platform.localhost",
+      "tag": "/api not routed",
+      "pos": [
+        560,
+        40
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "compose.yaml",
+          "line": 76,
+          "end_line": 86,
+          "label": "router rule excludes /api"
+        }
+      ]
+    },
+    {
+      "id": "bff",
+      "type": "backend",
+      "label": "platform-bff",
+      "sublabel": "holds the session",
+      "tag": "other repository",
+      "pos": [
+        820,
+        40
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "compose.yaml",
+          "line": 79,
+          "end_line": 81,
+          "label": "/bff owned by platform-bff"
+        },
+        {
+          "path": "ui/app.js",
+          "line": 1,
+          "end_line": 3,
+          "label": "the console holds no token"
+        }
+      ]
+    },
+    {
+      "id": "keycloak",
+      "type": "security",
+      "label": "Keycloak",
+      "sublabel": "realm platform-dev",
+      "tag": "audience platform-aiagent",
+      "pos": [
+        1080,
+        40
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/api/auth.py",
+          "line": 38,
+          "end_line": 62,
+          "label": "RS256, issuer and audience fixed"
+        },
+        {
+          "path": "compose.yaml",
+          "line": 31,
+          "end_line": 35,
+          "label": "issuer, JWKS and audience"
+        }
+      ]
+    },
+    {
+      "id": "prom",
+      "type": "cloud",
+      "label": "Prometheus",
+      "sublabel": "platform monitoring",
+      "tag": "pull",
+      "pos": [
+        560,
+        170
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/observability/metrics.py",
+          "line": 30,
+          "end_line": 38,
+          "label": "exposition thread"
+        },
+        {
+          "path": "compose.yaml",
+          "line": 47,
+          "end_line": 47,
+          "label": "METRICS_PORT 9091"
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "Agent API",
+      "sublabel": "FastAPI, Python 3.14",
+      "tag": "queues, never answers",
+      "pos": [
+        820,
+        170
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/api/routes.py",
+          "line": 121,
+          "end_line": 142,
+          "label": "message queued, then kicked"
+        },
+        {
+          "path": "src/agent_platform/api/app.py",
+          "line": 112,
+          "end_line": 140,
+          "label": "routes and static console"
+        }
+      ]
+    },
+    {
+      "id": "pgcore",
+      "type": "database",
+      "label": "schema agent",
+      "sublabel": "runs, messages, memory, audit",
+      "tag": "RLS on app.tenant_id",
+      "pos": [
+        300,
+        300
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/persistence/db.py",
+          "line": 57,
+          "end_line": 78,
+          "label": "the only two ways in"
+        }
+      ]
+    },
+    {
+      "id": "runs",
+      "type": "backend",
+      "label": "Run executor",
+      "sublabel": "claim, lease, sweep",
+      "tag": "ADR-0006",
+      "pos": [
+        820,
+        300
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/runtime/lifecycle.py",
+          "line": 62,
+          "end_line": 120,
+          "label": "one executor per run"
+        },
+        {
+          "path": "src/agent_platform/runtime/lifecycle.py",
+          "line": 225,
+          "end_line": 285,
+          "label": "heartbeat and recovery"
+        }
+      ]
+    },
+    {
+      "id": "ragflow",
+      "type": "external",
+      "label": "RAGFlow",
+      "sublabel": "private appliance",
+      "tag": "numbered sources",
+      "pos": [
+        1080,
+        300
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/knowledge/ragflow.py",
+          "line": 15,
+          "label": "the only adapter"
+        },
+        {
+          "path": "src/agent_platform/knowledge/__init__.py",
+          "line": 27,
+          "end_line": 34,
+          "label": "the port the agent depends on"
+        }
+      ]
+    },
+    {
+      "id": "ckpt",
+      "type": "database",
+      "label": "Checkpoints",
+      "sublabel": "schema agent_checkpoint",
+      "tag": "own pool",
+      "pos": [
+        300,
+        430
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/persistence/checkpoints.py",
+          "line": 29,
+          "end_line": 60,
+          "label": "own pool, strict serializer"
+        }
+      ]
+    },
+    {
+      "id": "graph",
+      "type": "backend",
+      "label": "Agent graph",
+      "sublabel": "LangGraph, 8 nodes",
+      "tag": "one interrupt",
+      "pos": [
+        820,
+        430
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/runtime/graph.py",
+          "line": 403,
+          "end_line": 429,
+          "label": "nodes and edges"
+        },
+        {
+          "path": "src/agent_platform/runtime/graph.py",
+          "line": 282,
+          "end_line": 345,
+          "label": "approval and tool execution"
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "label": "Tool registry",
+      "sublabel": "native + MCP + knowledge",
+      "tag": "writes need approval",
+      "pos": [
+        1080,
+        430
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/tools/registry.py",
+          "line": 20,
+          "end_line": 47,
+          "label": "a tool reads or transacts"
+        },
+        {
+          "path": "src/agent_platform/api/app.py",
+          "line": 76,
+          "end_line": 80,
+          "label": "native and remote merged"
+        }
+      ]
+    },
+    {
+      "id": "mcp",
+      "type": "external",
+      "label": "MCP server",
+      "sublabel": "local, stdio",
+      "tag": "read-only, hash-pinned",
+      "pos": [
+        1340,
+        430
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "agents/mcp.yaml",
+          "line": 5,
+          "end_line": 13,
+          "label": "server and pinned tools"
+        },
+        {
+          "path": "src/agent_platform/mcp_adapter/__init__.py",
+          "line": 162,
+          "end_line": 192,
+          "label": "a changed tool is dropped"
+        }
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "label": "Budget ledger",
+      "sublabel": "hold, settle, reap",
+      "tag": "Decimal money",
+      "pos": [
+        300,
+        560
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/persistence/ledger.py",
+          "line": 111,
+          "end_line": 164,
+          "label": "reserve and settle"
+        }
+      ]
+    },
+    {
+      "id": "router",
+      "type": "backend",
+      "label": "Model router",
+      "sublabel": "chain, retry, meter",
+      "tag": "no price, no call",
+      "pos": [
+        820,
+        560
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/models/router.py",
+          "line": 92,
+          "end_line": 158,
+          "label": "every attempt metered"
+        },
+        {
+          "path": "src/agent_platform/models/metering.py",
+          "line": 36,
+          "end_line": 56,
+          "label": "held before the call"
+        }
+      ]
+    },
+    {
+      "id": "gateway",
+      "type": "cloud",
+      "label": "Model gateway",
+      "sublabel": "LiteLLM, translates only",
+      "tag": "holds the provider key",
+      "pos": [
+        1080,
+        560
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "gateway/config.yaml",
+          "line": 4,
+          "end_line": 17,
+          "label": "models it will forward"
+        },
+        {
+          "path": "gateway/config.yaml",
+          "line": 19,
+          "end_line": 25,
+          "label": "no retries, no fallbacks"
+        }
+      ]
+    },
+    {
+      "id": "langfuse",
+      "type": "external",
+      "label": "Langfuse",
+      "sublabel": "traces and cost",
+      "tag": "content only if asked",
+      "pos": [
+        820,
+        690
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "src/agent_platform/observability/tracing.py",
+          "line": 33,
+          "end_line": 62,
+          "label": "off without keys"
+        },
+        {
+          "path": "src/agent_platform/api/app.py",
+          "line": 44,
+          "end_line": 51,
+          "label": "configured at startup"
+        }
+      ]
+    },
+    {
+      "id": "gemini",
+      "type": "external",
+      "label": "Gemini",
+      "sublabel": "the provider",
+      "pos": [
+        1080,
+        690
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "sources": [
+        {
+          "path": "gateway/config.yaml",
+          "line": 5,
+          "end_line": 9,
+          "label": "the model behind the name"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "PostgreSQL (platform-db) as agent_app",
+      "wraps": [
+        "pgcore",
+        "ckpt",
+        "ledger"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "only container with a provider key",
+      "wraps": [
+        "gateway"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "person-console",
+      "from": "person",
+      "to": "console",
+      "label": "opens",
+      "variant": "emphasis"
+    },
+    {
+      "id": "console-traefik",
+      "from": "console",
+      "to": "traefik",
+      "label": "HTTPS",
+      "variant": "emphasis"
+    },
+    {
+      "id": "traefik-bff",
+      "from": "traefik",
+      "to": "bff",
+      "label": "/bff/**",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bff-keycloak",
+      "from": "bff",
+      "to": "keycloak",
+      "label": "password grant",
+      "variant": "security"
+    },
+    {
+      "id": "bff-api",
+      "from": "bff",
+      "to": "api",
+      "label": "proxy + Bearer",
+      "variant": "emphasis"
+    },
+    {
+      "id": "api-keycloak",
+      "from": "api",
+      "to": "keycloak",
+      "label": "verify token",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "prom-api",
+      "from": "prom",
+      "to": "api",
+      "label": "scrape :9091",
+      "variant": "dashed"
+    },
+    {
+      "id": "api-runs",
+      "from": "api",
+      "to": "runs",
+      "label": "kick",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runs-pgcore",
+      "from": "runs",
+      "to": "pgcore",
+      "label": "claim + lease"
+    },
+    {
+      "id": "runs-graph",
+      "from": "runs",
+      "to": "graph",
+      "label": "execute",
+      "variant": "emphasis"
+    },
+    {
+      "id": "graph-ckpt",
+      "from": "graph",
+      "to": "ckpt",
+      "label": "checkpoint step"
+    },
+    {
+      "id": "graph-tools",
+      "from": "graph",
+      "to": "tools",
+      "label": "run a tool"
+    },
+    {
+      "id": "graph-router",
+      "from": "graph",
+      "to": "router",
+      "label": "stream",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tools-ragflow",
+      "from": "tools",
+      "to": "ragflow",
+      "label": "knowledge_search"
+    },
+    {
+      "id": "tools-mcp",
+      "from": "tools",
+      "to": "mcp",
+      "label": "stdio, pinned",
+      "variant": "dashed"
+    },
+    {
+      "id": "router-ledger",
+      "from": "router",
+      "to": "ledger",
+      "label": "hold, settle"
+    },
+    {
+      "id": "router-gateway",
+      "from": "router",
+      "to": "gateway",
+      "label": "OpenAI protocol",
+      "variant": "emphasis"
+    },
+    {
+      "id": "router-langfuse",
+      "from": "router",
+      "to": "langfuse",
+      "label": "generation spans",
+      "variant": "dashed"
+    },
+    {
+      "id": "gateway-gemini",
+      "from": "gateway",
+      "to": "gemini",
+      "label": "provider key",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "The golden path, step by step",
+      "items": [
+        "The person signs in on the console's own host; the BFF keeps the token and hands back a session cookie.",
+        "A message is a POST that commits a run row and returns 202 with a run id. The API answers nothing itself.",
+        "kick asks this instance to take the run now; if it is full, any instance picks the work row up, oldest first.",
+        "The graph runs precheck, assemble_context, call_model, tool_policy, execute_tools, verify_output, respond.",
+        "message.delta events reach the browser as the answer is written; the stream is read from stored rows."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Tenancy, and what is never trusted",
+      "items": [
+        "The token says who the person is. It never says which tenant.",
+        "X-Tenant-ID is a request: agent.enter_tenant decides membership and sets app.tenant_id for the transaction.",
+        "Permissions are checked by name (agent.use, agent.approve, agent.admin), never by role name.",
+        "Row-level security is forced on every table, so without the setting no row is visible at all.",
+        "A tenant is never taken from a body field or from model output."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Surviving a crash",
+      "items": [
+        "An executor writes only through Segment.write(), which locks the run and proves its claim with epoch.",
+        "A work row is written with the fact that creates it and deleted with the fact that completes it.",
+        "Whatever touches both a run and its work row locks the run first; the other order deadlocks.",
+        "A node runs again from its start after a crash or an approval and must give the same result.",
+        "A tool that writes shares one transaction with its stored result, so the write happens once."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "What a call costs",
+      "items": [
+        "Every attempt is held before it and settled after it; money is Decimal, never float.",
+        "The worst case is reserved against run, user and tenant limits; a hard limit refuses the answer.",
+        "An answer with no usage is charged the whole hold and recorded as USAGE_MISSING.",
+        "The gateway keeps no spend log, so reconciliation runs against Langfuse, not against the proxy."
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not drawn here",
+      "items": [
+        "The executor also writes conversations, messages, memory and audit rows into schema agent; only the run-state edge is drawn.",
+        "The approval gate is inside the graph (await_approval), reached from tool_policy and decided through the API.",
+        "NATS, Centrifugo, the agent dashboard and the chat widget do not talk to this service yet.",
+        "Nothing here has run on a server; this is the local shape, verified on a developer's machine."
+      ]
+    }
+  ]
+}

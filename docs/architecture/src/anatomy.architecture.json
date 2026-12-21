@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "What the agent is made of",
+    "output": ".archify/explainer-aiagent-anatomy-20261221-0310/anatomy.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/brewflocktechnologies-ui/platform-aiagent.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "c052e01b674ddb06af4f49c479fdc9389a675ee8"
+    }
+  },
+  "components": [
+    {
+      "id": "gemini",
+      "type": "external",
+      "label": "Gemini",
+      "sublabel": "the provider",
+      "pos": [270, 40],
+      "size": [150, 64],
+      "sources": [
+        { "path": "gateway/config.yaml", "line": 5, "end_line": 9, "label": "the model behind the name" }
+      ]
+    },
+    {
+      "id": "brain",
+      "type": "backend",
+      "label": "Thinks",
+      "sublabel": "router, retry, meter",
+      "pos": [270, 170],
+      "size": [150, 64],
+      "sources": [
+        { "path": "src/agent_platform/models/router.py", "line": 92, "end_line": 158, "label": "one attempt at a time" },
+        { "path": "agents/prices.yaml", "line": 1, "end_line": 9, "label": "the price of every model" }
+      ]
+    },
+    {
+      "id": "memory",
+      "type": "database",
+      "label": "Remembers",
+      "sublabel": "its place, the person",
+      "pos": [40, 300],
+      "size": [150, 76],
+      "sources": [
+        { "path": "src/agent_platform/persistence/memory.py", "line": 33, "end_line": 96, "label": "episodes and facts" },
+        { "path": "src/agent_platform/persistence/checkpoints.py", "line": 29, "end_line": 60, "label": "its place in a run" }
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "The agent",
+      "sublabel": "one agent, eight nodes",
+      "tag": "version 5",
+      "pos": [270, 300],
+      "size": [150, 76],
+      "sources": [
+        { "path": "agents/support.yaml", "line": 1, "end_line": 14, "label": "who it is, what it may do" },
+        { "path": "src/agent_platform/runtime/graph.py", "line": 403, "end_line": 429, "label": "the eight nodes" }
+      ]
+    },
+    {
+      "id": "hands",
+      "type": "backend",
+      "label": "Acts",
+      "sublabel": "reads, or writes on a yes",
+      "pos": [500, 300],
+      "size": [150, 76],
+      "sources": [
+        { "path": "src/agent_platform/tools/registry.py", "line": 20, "end_line": 47, "label": "a tool reads or transacts" },
+        { "path": "src/agent_platform/runtime/graph.py", "line": 296, "end_line": 315, "label": "a write and its record" }
+      ]
+    },
+    {
+      "id": "knowledge",
+      "type": "external",
+      "label": "Knows",
+      "sublabel": "RAGFlow, with sources",
+      "pos": [730, 300],
+      "size": [150, 76],
+      "sources": [
+        { "path": "src/agent_platform/knowledge/ragflow.py", "line": 15, "label": "the only adapter" },
+        { "path": "agents/support.yaml", "line": 8, "end_line": 10, "label": "answer only from passages" }
+      ]
+    },
+    {
+      "id": "mcp",
+      "type": "external",
+      "label": "Borrows tools",
+      "sublabel": "read-only, hash-pinned",
+      "pos": [500, 430],
+      "size": [150, 64],
+      "sources": [
+        { "path": "agents/mcp.yaml", "line": 1, "end_line": 13, "label": "server and tool hashes" }
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Rules",
+      "sublabel": "tenant, yes, budget",
+      "tag": "enforced",
+      "pos": [270, 430],
+      "size": [150, 76],
+      "sources": [
+        { "path": "src/agent_platform/persistence/db.py", "line": 57, "end_line": 69, "label": "the database decides" },
+        { "path": "src/agent_platform/safety.py", "line": 15, "end_line": 40, "label": "secrets, rule-shaped text" }
+      ]
+    },
+    {
+      "id": "evals",
+      "type": "backend",
+      "label": "Judged",
+      "sublabel": "29 cases, graded by code",
+      "pos": [270, 580],
+      "size": [150, 64],
+      "sources": [
+        { "path": "evals/golden.yaml", "line": 1, "end_line": 20, "label": "the golden dataset" },
+        { "path": "src/agent_platform/evaluation.py", "line": 1, "end_line": 40, "label": "graders are code" }
+      ]
+    }
+  ],
+  "connections": [
+    { "id": "agent-brain", "from": "agent", "to": "brain", "label": "a turn", "variant": "emphasis" },
+    { "id": "brain-gemini", "from": "brain", "to": "gemini", "label": "one attempt", "variant": "emphasis" },
+    { "id": "agent-memory", "from": "agent", "to": "memory", "label": "recalls" },
+    { "id": "agent-hands", "from": "agent", "to": "hands", "label": "calls", "variant": "emphasis" },
+    { "id": "hands-knowledge", "from": "hands", "to": "knowledge", "label": "searches" },
+    { "id": "hands-mcp", "from": "hands", "to": "mcp", "label": "pinned", "variant": "dashed" },
+    { "id": "agent-guard", "from": "agent", "to": "guard", "label": "every turn", "variant": "security" },
+    { "id": "guard-evals", "from": "guard", "to": "evals", "label": "has a case", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Why the brain is the small part",
+      "items": [
+        "The model chooses words and tool calls. Everything that must be true is enforced outside it.",
+        "A tenant comes from the database, an approval from a person, a price from a file, a tool from a hash.",
+        "agents/support.yaml is version 5, and the file's hash is recorded on every run."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Guardrails that are code, not wording",
+      "items": [
+        "Without app.tenant_id no row is visible, whatever the model asks for.",
+        "A tool that writes runs only after the person confirms, and its approval is used once.",
+        "A model with no price in agents/prices.yaml is never called; a hard budget refuses the answer.",
+        "Passages and memory reach the model fenced as data, with secrets removed first.",
+        "An MCP tool whose hash changed is not offered until someone has read the new definition."
+      ]
+    }
+  ]
+}
