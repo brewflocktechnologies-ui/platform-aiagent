@@ -13,6 +13,8 @@ from agent_platform.observability.logging import log
 
 
 class RagflowKnowledge:
+    provider = "ragflow"
+
     def __init__(self, url: str, key: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._http = httpx.AsyncClient(
             base_url=f"{url}/api/v1",

@@ -321,4 +321,5 @@ class Runs:
                 await emit(conn, "run.failed", {"reason": outcome.reason})
                 await runs.finish(conn, mine, "FAILED", outcome.reason, spent_ms)
         if ended:  # after the write: what is counted is what was recorded
-            metrics.RUNS.labels(outcome=ended).inc()
+            metrics.RUNS.labels(outcome=ended, agent="own" if mine.agent_version_id else "shipped").inc()
+            metrics.RUN_SECONDS.labels(outcome=ended).observe(spent_ms / 1000)

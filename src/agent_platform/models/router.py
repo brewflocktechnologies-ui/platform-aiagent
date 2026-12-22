@@ -11,6 +11,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
@@ -68,11 +69,21 @@ def our_fault(error: Exception) -> bool:
     return getattr(error, "status_code", None) in (400, 413, 422)
 
 
+@dataclass(frozen=True)
+class Own:
+    """Tenants' own provider keys (ADR-0024): whose each model is, and how a tenant's own copy of a model
+    is reached. The copy is priced and recorded under the model's name."""
+
+    providers: dict[str, str]
+    client: Callable[[UUID, str], BaseChatModel]
+
+
 class Router:
     def __init__(
         self,
         profiles: dict[str, list[tuple[str, BaseChatModel]]],
         *,
+        own: Own | None = None,
         retries: int = 2,
         backoff: float = 0.2,
         timeout: float = 60,
@@ -84,6 +95,22 @@ class Router:
         # Per process by design: losing it costs a few failed attempts, not correctness (ADR-0006)
         self._failures: dict[str, int] = {}
         self._resting_until: dict[str, float] = {}
+        self._own = own
+        self._copies: dict[tuple[UUID, str], BaseChatModel] = {}  # clients only; rebuilt when missing
+
+    @property
+    def keyed(self) -> bool:
+        """Whether a tenant's own key can answer at all: a run then says which providers it has one for."""
+        return self._own is not None
+
+    def _copy(self, tenant_id: UUID, model: str) -> BaseChatModel:
+        assert self._own is not None  # noqa: S101
+        if (found := self._copies.pop((tenant_id, model), None)) is None:
+            found = self._own.client(tenant_id, model)
+        self._copies[tenant_id, model] = found  # newest last
+        while len(self._copies) > 256:
+            del self._copies[next(iter(self._copies))]
+        return found
 
     @property
     def profiles(self) -> dict[str, list[tuple[str, BaseChatModel]]]:
@@ -95,15 +122,24 @@ class Router:
         messages: list[BaseMessage],
         tools: list[dict[str, Any]],
         max_tokens: int,
-        on_text: Callable[[str], Awaitable[None]],
+        on_text: Callable[[str], Awaitable[bool | None]],
         meter: Meter | None = None,
+        settings: dict[str, Any] | None = None,
+        keys: tuple[UUID, frozenset[str]] | None = None,
     ) -> tuple[AIMessage, list[Attempt]]:
         """With a meter, every attempt is held before it and settled after it; a refused hold
-        (BudgetExceeded, Unpriced) is raised to the caller and no attempt is made."""
+        (BudgetExceeded, Unpriced) is raised to the caller and no attempt is made. `settings` go to the
+        model with the request as they are (temperature, top_p, response_format). `keys`: the run's tenant
+        and the providers it gave its own key for. A model of such a provider is asked with the tenant's
+        key and no other; what its key does to a model is not held against the model for other tenants."""
+        settings = settings or {}
         attempts: list[Attempt] = []
         size = sum(len(str(m.content)) for m in messages) + len(str(tools))
         for name, model in self._profiles[profile]:
-            if self._resting_until.get(name, 0) > time.monotonic():
+            breaker, own = name, False
+            if keys and self._own and self._own.providers.get(name) in keys[1]:
+                model, breaker, own = self._copy(keys[0], name), f"{keys[0]}/{name}", True
+            if self._resting_until.get(breaker, 0) > time.monotonic():
                 continue
             bound = model.bind_tools(tools) if tools else model
             for retry in range(self._retries + 1):
@@ -112,19 +148,20 @@ class Router:
                 traced = tracing.start("generation", name, model=name, given=_plain(messages))
                 try:
                     async with asyncio.timeout(self._timeout):
-                        async for chunk in bound.astream(messages, max_tokens=max_tokens):
+                        async for chunk in bound.astream(messages, max_tokens=max_tokens, **settings):
                             assert isinstance(chunk, AIMessageChunk)  # noqa: S101
                             whole = chunk if whole is None else whole + chunk
                             if chunk.text:
-                                shown = True
-                                await on_text(chunk.text)
+                                # False: the caller kept it to itself (an answer of a promised shape is
+                                # given whole), so a break after it can still be tried again
+                                shown = (await on_text(chunk.text)) is not False or shown
                     if whole is None:
                         raise ConnectionError("the model sent nothing")
                 except Exception as error:
                     spent = int((time.monotonic() - started) * 1000)
                     attempts.append(Attempt(name, len(attempts) + 1, False, spent, type(error).__name__))
                     billed = (
-                        await meter.settle(held, name, spent, error=error, shown=shown)
+                        await meter.settle(held, name, spent, error=error, shown=shown, own_key=own)
                         if meter and held
                         else None
                     )
@@ -132,10 +169,10 @@ class Router:
                     log.warning("model_attempt_failed", model=name, error=type(error).__name__)
                     if our_fault(error):  # no fallback, and not held against the model
                         raise ModelUnavailable("the request was refused as invalid") from error
-                    self._failures[name] = self._failures.get(name, 0) + 1
-                    if self._failures[name] >= self._trip_after:
-                        self._resting_until[name] = time.monotonic() + self._cooldown
-                        self._failures[name] = 0
+                    self._failures[breaker] = self._failures.get(breaker, 0) + 1
+                    if self._failures[breaker] >= self._trip_after:
+                        self._resting_until[breaker] = time.monotonic() + self._cooldown
+                        self._failures[breaker] = 0
                     if shown:
                         raise ModelUnavailable("failed after output was shown") from error
                     if not transient(error) or retry == self._retries:
@@ -145,11 +182,15 @@ class Router:
                     slow = 10 if getattr(error, "status_code", None) == 429 else 1
                     await asyncio.sleep(min(self._backoff * slow * 2**retry, 10))
                     continue
-                self._failures[name] = 0
+                self._failures[breaker] = 0
                 spent = int((time.monotonic() - started) * 1000)
                 usage = dict(whole.usage_metadata) if whole.usage_metadata else None
                 attempts.append(Attempt(name, len(attempts) + 1, True, spent, usage=usage))
-                billed = await meter.settle(held, name, spent, usage=usage) if meter and held else None
+                billed = (
+                    await meter.settle(held, name, spent, usage=usage, own_key=own)
+                    if meter and held
+                    else None
+                )
                 traced.end(output=whole.text or [c["name"] for c in whole.tool_calls], **_ledger(billed))
                 message = AIMessage(
                     content=whole.content, tool_calls=whole.tool_calls, usage_metadata=whole.usage_metadata

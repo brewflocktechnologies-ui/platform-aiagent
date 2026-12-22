@@ -1,6 +1,8 @@
 """One error shape for the whole API: RFC 9457 problem details with a stable `code`, as the rest of the
 platform answers. Nothing internal (SQL, stack, upstream text) goes into a response."""
 
+from typing import Any
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -10,20 +12,36 @@ from agent_platform.observability.logging import log
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, title: str, retry_after: int | None = None) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        title: str,
+        retry_after: int | None = None,
+        errors: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.status, self.code, self.title, self.retry_after = status, code, title, retry_after
+        # What is wrong with what the caller sent, field by field: the rule, never the value
+        self.errors = errors
 
 
 def problem(
-    request: Request, status: int, code: str, title: str, retry_after: int | None = None
+    request: Request,
+    status: int,
+    code: str,
+    title: str,
+    retry_after: int | None = None,
+    errors: list[dict[str, Any]] | None = None,
 ) -> JSONResponse:
-    body = {
+    body: dict[str, Any] = {
         "type": "about:blank",
         "title": title,
         "status": status,
         "code": code,
         "request_id": getattr(request.state, "request_id", None),
     }
+    if errors is not None:
+        body["errors"] = errors
     headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
     if retry_after is not None:
         headers = {"Retry-After": str(retry_after)}
@@ -33,7 +51,7 @@ def problem(
 def install(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api(request: Request, exc: ApiError) -> JSONResponse:
-        return problem(request, exc.status, exc.code, exc.title, exc.retry_after)
+        return problem(request, exc.status, exc.code, exc.title, exc.retry_after, exc.errors)
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:

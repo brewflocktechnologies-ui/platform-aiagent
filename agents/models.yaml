@@ -3,3 +3,14 @@
 profiles:
   balanced: [gemini-3.5-flash-lite, gemini-3.1-flash-lite]
   economy: [gemini-3.1-flash-lite, gemini-3.5-flash-lite]
+  # Anthropic's models. An agent names these profiles to be answered by Claude
+  claude-balanced: [claude-sonnet-5-5, claude-haiku-5-5]
+  claude-economy: [claude-haiku-5-5, claude-sonnet-5-5]
+# Whose each model is, as the gateway names providers. A tenant that gave its own key for a provider
+# (ADR-0024) is answered by that provider's models with its key, and with no other
+providers:
+  gemini: [gemini-3.5-flash-lite, gemini-3.1-flash-lite]
+  anthropic: [claude-sonnet-5-5, claude-haiku-5-5]
+# The judge of the live evaluation (ADR-0023): one model, pinned. It is no profile, so no agent can use it.
+# Scores of two judges are not compared: changing this line starts a new baseline.
+judge: gemini-3.5-flash-lite

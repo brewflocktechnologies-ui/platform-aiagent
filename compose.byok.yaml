@@ -1,0 +1,19 @@
+# Tenants' own provider keys (ADR-0024): the model gateway with a database of its own, in which it keeps
+# the keys it is given, encrypted with LITELLM_SALT_KEY. Add it to the start, with the profile `models`:
+#
+#   docker compose -f compose.yaml -f compose.byok.yaml up -d --wait
+#
+# First: LITELLM_DB_PASSWORD and LITELLM_SALT_KEY in .env, then `uv run tasks.py db-role` (it creates the
+# database litellm). The salt key is never changed afterwards: keys stored with it could not be read.
+services:
+  agent-api:
+    environment:
+      MODEL_CREDENTIALS: "true"
+  model-gateway:
+    environment:
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?Set LITELLM_DB_PASSWORD in .env}@${DB_HOST:-postgres}:5432/litellm
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?Set LITELLM_SALT_KEY in .env}
+      STORE_MODEL_IN_DB: "True"
+    networks:
+      - models
+      - platform-db-net

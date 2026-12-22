@@ -21,6 +21,61 @@ SECRETS = re.compile(
     rf"|(?i:{_LABEL}\s+is\s+(?=\S*[\d!@#$%^&*_+=-])\S{{6,}})"
     r"|\bsk-[A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}"
 )
+# What says who a person is, in a message (ADR-0026). An agent that redacts gives the model the kind of
+# thing that was there, not the thing
+# ponytail: addresses and numbers only. Names, postal addresses and identifiers of a country are not found
+# A name, an at sign and a host that ends in letters; not `react@18.2.0`, not `git@github.com:org/repo`.
+# It starts only where a name can start, so a long run of name characters is read once, not once per
+# character
+_EMAIL = re.compile(
+    r"(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,8}\.[A-Za-z]{2,24}\b(?!:[\w/])"
+)
+# A telephone number is taken for one only where the way it is written says so. Digits in groups are as
+# often an order, a ticket, an invoice, a parcel or an account, and a support agent that cannot read
+# those is of no use (found by review). Every part is bounded, so the time is linear in the text
+_DIGITS = r"\(?\d[\d ().-]{5,18}\d"
+_PHONE = re.compile(
+    # from a plus sign on
+    rf"(?<![\w+])\+{_DIGITS}(?![\w-])"
+    # an area code in brackets
+    r"|(?<![\w.+-])\(\d{2,5}\) ?\d{3,4}[ -]?\d{3,4}(?![\w-])"
+    # three, three and four digits, with or without a leading 1: 555-867-5309, 1-800-555-0199
+    r"|(?<![\w.+-])(?:1[ .-])?\d{3}[ .-]\d{3}[ .-]\d{4}(?![\w-]|\.\d)"
+)
+# After a word that says a number follows: "call 98765 43210", "mobile: 07700 900123"
+_CALLED = re.compile(
+    r"(?i)(\b(?:call|ring|dial|phone|telephone|mobile|cell|tel|fax|whatsapp|sms)"
+    rf"(?: (?:us|me))?(?: (?:on|at|number|no\.?))?(?: is)?[ :]{{1,2}})({_DIGITS})(?![\w-])"
+)
+_DATE = re.compile(r"\(?\d{4}-\d{2}-\d{2}(?!\d)|\d{1,2}-\d{1,2}-\d{4}(?!\d)")
+# What comes before a number that is not a telephone number, however it is grouped: "Order ID: 202-555-0147"
+_NAMED = re.compile(
+    r"(?i)\b(?:order|id|rma|tracking|sku|code|ref|reference|invoice|ticket|case|serial|account|acct|item|"
+    r"part|model|po|booking|confirmation|policy|claim)\b(?: (?:no\.?|number|id))?(?: is)?[ #:.]{0,3}$"
+)
+# ponytail: a number written bare, with no plus, bracket, 3-3-4 grouping or word before it
+# ("98765 43210") passes; so do names and postal addresses. A recogniser of a library (phonenumbers,
+# Presidio) is the upgrade when an agent must not let those through
+
+
+def redact_personal(text: str) -> tuple[str, int]:
+    """The text with every e-mail address and telephone number named instead of given, and how many."""
+    text, emails = _EMAIL.subn("[email address]", text)
+    phones = 0
+
+    def phone(found: re.Match[str]) -> str:
+        nonlocal phones
+        before, said = (found.group(1), found.group(2)) if found.re is _CALLED else ("", found.group())
+        if not 7 <= sum(c.isdigit() for c in said) <= 15 or _DATE.match(said):
+            return found.group()
+        if not before and _NAMED.search(found.string, max(0, found.start() - 40), found.start()):
+            return found.group()
+        phones += 1
+        return before + "[telephone number]"
+
+    return _CALLED.sub(phone, _PHONE.sub(phone, text)), emails + phones
+
+
 # The end of a buffer that may still grow into something to remove
 # Text that tells the assistant what to do, where a fact about a person was expected (T22)
 # ponytail: a list of English phrasings, easy to word around. What stops the rest is that a fact is read

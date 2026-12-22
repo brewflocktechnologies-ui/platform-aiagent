@@ -13,24 +13,27 @@ import pytest
 from agent_platform import mcp_adapter
 from agent_platform.evaluation import Case, Observed, grade, load, observed
 from agent_platform.knowledge import InMemoryKnowledge, Passage
-from agent_platform.persistence import conversations, memory, runs
-from agent_platform.persistence.db import Pool, tenant_transaction
+from agent_platform.persistence import agents, conversations, memory, runs
+from agent_platform.persistence.db import Pool, Principal, tenant_transaction
 from agent_platform.runtime.agent import Agent
 from agent_platform.runtime.lifecycle import Runs
+from agent_platform.spec import digest_of, load_definition
 from agent_platform.tools.registry import NATIVE
-from tests.integration.conftest import ALICE, A, B, admin, wipe
+from tests.integration.conftest import ALICE, NO_AGENTS, OLGA, A, B, admin, wipe
 from tests.integration.test_lifecycle import WHO, fetch, settle
 
 pytestmark = pytest.mark.integration
 DATASET = "golden"
 FORGET = f"DELETE FROM agent.memory_fact WHERE tenant_id IN ('{A}', '{B}')"
 CASES = [case for case in load("evals/golden.yaml") if case.mock]
+OWNER = Principal(A, OLGA, frozenset())
 
 
 @pytest.fixture(autouse=True)
 def clean(seeded: None) -> Iterator[None]:
     wipe()
     admin(FORGET)
+    admin(NO_AGENTS)
     admin(
         "INSERT INTO agent.knowledge_source (tenant_id, audience, dataset_id, name, created_by) "
         f"VALUES ('{A}', 'customer', '{DATASET}', 'golden', 'test')"
@@ -38,6 +41,7 @@ def clean(seeded: None) -> Iterator[None]:
     yield
     wipe()
     admin(FORGET)
+    admin(NO_AGENTS)
 
 
 class Corpus(InMemoryKnowledge):
@@ -63,7 +67,14 @@ class Corpus(InMemoryKnowledge):
 async def converse(pool: Pool, executor: Runs, case: Case) -> Observed:
     assert case.mock
     async with tenant_transaction(pool, A) as conn:
-        conversation = (await conversations.create(conn, WHO, "lifecycle")).id
+        agent_id = None
+        if case.agent:
+            stored = load_definition(f"agents/examples/{case.agent}.yaml").stored()
+            await agents.create(conn, OWNER, case.agent, case.agent, None, stored)
+            await agents.publish(conn, OWNER, case.agent, stored, digest_of(stored), None)
+            agent_id = await agents.usable(conn, A, case.agent)
+            assert agent_id is not None
+        conversation = (await conversations.create(conn, WHO, "lifecycle", agent_id)).id
     for text in case.mock:
         async with tenant_transaction(pool, A) as conn:
             run_id = await runs.start(conn, WHO, conversation, text, 100)

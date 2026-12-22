@@ -1,0 +1,2 @@
+# Scripts run inside Linux containers: a Windows checkout must not give them CRLF (RAGFlow would not start)
+*.sh text eol=lf

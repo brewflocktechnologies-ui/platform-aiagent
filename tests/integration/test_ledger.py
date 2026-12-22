@@ -249,7 +249,7 @@ def test_cost_16_what_was_used_is_reported_per_tenant_and_person(stack: Any) -> 
             spent, held = await ledger.used_today(conn, A)
         mine = [row for row in by_person if row["user_id"] == ALICE]
         assert held == 0 and spent > 0
-        assert [(r["model"], r["status"]) for r in by_day] == [("mock", "OK")]
+        assert [(r["model"], r["status"], r["own_key"]) for r in by_day] == [("mock", "OK", False)]
         # every dollar of today's balance is a call of a named person (other tests' runs of this tenant
         # may be in the report too: it is the day's, not this test's)
         assert len(mine) == 1 and mine[0]["runs"] >= 2 and mine[0]["calls"] >= 3

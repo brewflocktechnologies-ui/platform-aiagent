@@ -730,6 +730,6 @@ def test_a_cancel_arriving_while_the_run_pauses_is_counted_as_a_run_that_ended(d
 
 def _cancelled(text: bytes) -> float:
     for line in text.decode().splitlines():
-        if line.startswith('agent_runs_total{outcome="cancelled"}'):
+        if line.startswith('agent_runs_total{agent="shipped",outcome="cancelled"}'):
             return float(line.rsplit(" ", 1)[1])
     return 0.0

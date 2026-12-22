@@ -109,10 +109,70 @@ def test_the_collector_receives_the_spans_made_on_langfuses_provider(
         tracing.shutdown()
 
 
-def test_a_collector_without_langfuses_keys_receives_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Langfuse makes the spans: there is no second pipeline that would make them without it."""
-    monkeypatch.setattr(tracing, "OTLPSpanExporter", lambda endpoint: pytest.fail("nothing to export"))
+def test_a_collector_without_langfuses_keys_is_given_the_spans_made_here(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before ADR-0026 it received nothing: Langfuse made the spans, and without its keys nobody did."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    kept, asked = InMemorySpanExporter(), {}
+
+    def exporter(endpoint: str) -> InMemorySpanExporter:
+        asked["endpoint"] = endpoint
+        return kept
+
+    monkeypatch.setattr(tracing, "OTLPSpanExporter", exporter)
     tracing.configure(None, None, None, False, "local", "http://alloy:4318/v1/traces")
-    assert tracing.trace_id("run-1") is None
-    with tracing.run("run-1", user_id="u", conversation_id="c", version="v"):
-        tracing.start("generation", "m", model="m").end()
+    try:
+        run_id = "0a0b0c0d-0000-4000-8000-00000000beef"
+        with tracing.run(run_id, user_id="u", conversation_id="c", version="v"):
+            tracing.start("generation", "m", model="m").end()
+        assert tracing._provider is not None and tracing._provider.force_flush()
+        assert [s.name for s in kept.get_finished_spans()] == ["m", "run"]
+        assert asked == {"endpoint": "http://alloy:4318/v1/traces"} and tracing._client is None
+    finally:
+        tracing.shutdown()
+    assert tracing.trace_id(run_id) is None  # off again
+
+
+# --- a collector and no Langfuse (ADR-0026) -----------------------------------------------------------------
+
+
+def test_with_a_collector_alone_a_run_is_one_trace_named_by_its_id_and_carries_no_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    kept = InMemorySpanExporter()
+    provider = TracerProvider(resource=Resource.create({}), id_generator=tracing._RunIds())
+    provider.add_span_processor(SimpleSpanProcessor(kept))
+    monkeypatch.setattr(tracing, "_client", None)
+    monkeypatch.setattr(tracing, "_tracer", provider.get_tracer("test"))
+    run_id = "0a0b0c0d-0000-4000-8000-00000000beef"
+    assert tracing.trace_id(run_id) == "0a0b0c0d000040008000" + "00000000beef"
+
+    for attempt in (1, 2):  # two segments of the same run, as after an approval
+        with tracing.run(
+            run_id, user_id="u", conversation_id="c", version="v", agent="billing", attempt=attempt
+        ):
+            call = tracing.start("generation", "mock", model="mock", given="what the person wrote")
+            call.end(output="what the model said", usage={"input": 3}, cost=Decimal("0.5"), status="OK")
+            tracing.start("tool", "clock_now").end(error="Timeout")
+
+    spans = kept.get_finished_spans()
+    assert [s.name for s in spans] == ["mock", "clock_now", "run"] * 2
+    assert {format(s.context.trace_id, "032x") for s in spans} == {tracing.trace_id(run_id)}
+    run = spans[2]
+    assert run.attributes is not None and run.attributes["agent"] == "billing" and run.parent is None
+    model, tool = spans[0], spans[1]
+    assert model.parent is not None and model.parent.span_id == run.context.span_id
+    assert model.attributes is not None and model.attributes["gen_ai.usage.input"] == 3
+    assert model.attributes["cost.usd"] == 0.5 and not tool.status.is_ok
+    assert "person wrote" not in str([dict(s.attributes or {}) for s in spans])
+    assert "model said" not in str([dict(s.attributes or {}) for s in spans])
+    # and outside a run an id is random again
+    with provider.get_tracer("test").start_as_current_span("other") as other:
+        assert format(other.get_span_context().trace_id, "032x") != tracing.trace_id(run_id)

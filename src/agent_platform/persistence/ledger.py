@@ -48,6 +48,8 @@ class Invocation:
     cache_write_tokens: int = 0
     latency_ms: int | None = None
     error: str | None = None
+    # Answered with the tenant's own provider key (ADR-0024): the provider bills the tenant, not us
+    own_key: bool = False
 
 
 async def _move(conn: Conn, balances: list[UUID], held: Decimal, spent: Decimal) -> None:
@@ -63,7 +65,7 @@ async def _record(conn: Conn, tenant_id: UUID, run_id: UUID, reservation_id: UUI
     await conn.execute(
         "INSERT INTO agent.model_invocation (tenant_id, run_id, reservation_id, node, model, status, "
         "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, price_version, "
-        "latency_ms, error) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "latency_ms, error, own_key) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             tenant_id,
             run_id,
@@ -79,6 +81,7 @@ async def _record(conn: Conn, tenant_id: UUID, run_id: UUID, reservation_id: UUI
             inv.price_version,
             inv.latency_ms,
             inv.error,
+            inv.own_key,
         ),
     )
 
@@ -248,10 +251,10 @@ async def report(conn: Conn, tenant_id: UUID, days: int) -> tuple[list[dict[str,
     never out of the balance, which is what limits are held against."""
     since = "(now() AT TIME ZONE 'UTC')::date - %s::int + 1"
     cur = await conn.execute(
-        "SELECT (created_at AT TIME ZONE 'UTC')::date AS day, model, status, count(*) AS calls, "  # noqa: S608
+        "SELECT (created_at AT TIME ZONE 'UTC')::date AS day, model, status, own_key, count(*) AS calls, "  # noqa: S608
         "sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens, "
         "sum(cache_read_tokens) AS cache_read_tokens, sum(cost) AS cost FROM agent.model_invocation "
-        f"WHERE tenant_id = %s AND created_at >= {since} GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2, 3",
+        f"WHERE tenant_id = %s AND created_at >= {since} GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, 2, 3, 4",
         (tenant_id, days),
     )
     by_day = await cur.fetchall()

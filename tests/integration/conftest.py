@@ -38,6 +38,10 @@ DELETE FROM agent.audit_event WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.idempotency_request WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.memory_fact WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM agent.conversation WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.model_credential WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.agent_alias WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.agent_version WHERE tenant_id IN ('{A}', '{B}');
+DELETE FROM agent.agent WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM platform.tenant_membership WHERE tenant_id IN ('{A}', '{B}');
 DELETE FROM platform.external_identity WHERE issuer = '{ISSUER}';
 DELETE FROM platform.platform_user WHERE id IN ('{ALICE}', '{ALAN}', '{BOB}', '{REVOKED}', '{OLGA}');
@@ -124,6 +128,14 @@ SPEC = load_spec("agents/support.yaml")
 ROUTED = SPEC.model_copy(update={"routing": ROUTING})
 PRICES = load_prices("agents/prices.yaml")
 BUDGETS = {"USER": Decimal(1000), "TENANT": Decimal(1000)}
+
+
+# A tenant's own agents. Their conversations go first: a conversation points at its agent
+NO_AGENTS = (
+    f"DELETE FROM agent.agent_alias WHERE tenant_id IN ('{A}', '{B}'); "
+    f"DELETE FROM agent.agent_version WHERE tenant_id IN ('{A}', '{B}'); "
+    f"DELETE FROM agent.agent WHERE tenant_id IN ('{A}', '{B}')"
+)
 
 
 def wipe() -> None:

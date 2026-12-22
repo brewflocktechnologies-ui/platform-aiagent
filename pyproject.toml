@@ -137,7 +137,14 @@ allow_indirect_imports = true
 name = "The agent knows the knowledge port, never the appliance behind it"
 type = "forbidden"
 source_modules = ["agent_platform.runtime", "agent_platform.tools", "agent_platform.models"]
-forbidden_modules = ["agent_platform.knowledge.ragflow", "httpx"]
+forbidden_modules = [
+    "agent_platform.knowledge.ragflow",
+    "agent_platform.knowledge.r2r",
+    "agent_platform.knowledge.providers",
+    "httpx",
+]
+# The one place that gives a tenant's own key to the model gateway (ADR-0024)
+ignored_imports = ["agent_platform.models.vault -> httpx"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

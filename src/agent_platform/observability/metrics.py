@@ -12,15 +12,38 @@ import threading
 from decimal import Decimal
 from typing import Any
 
-from prometheus_client import Counter, Gauge, generate_latest, start_http_server
+from prometheus_client import Counter, Gauge, Histogram, generate_latest, start_http_server
 
 from agent_platform.observability.logging import log
 
-RUNS = Counter("agent_runs_total", "Runs that ended, by how they ended", ["outcome"])
+# `agent` is "shipped" or "own", never an agent's name: tenants make agents, and a label value per agent
+# of every tenant would never stop growing. Which agent is on the run's trace and in the run list
+RUNS = Counter("agent_runs_total", "Runs that ended, by how they ended", ["outcome", "agent"])
+RUN_SECONDS = Histogram(
+    "agent_run_executing_seconds",
+    "Time a run spent executing, waiting for approvals left out",
+    ["outcome"],
+    buckets=(0.5, 1, 2, 5, 10, 20, 40, 80, 160),
+)
+ATTEMPT_SECONDS = Histogram(
+    "agent_model_attempt_seconds",
+    "How long a model attempt took, by model and outcome",
+    ["model", "status"],
+    buckets=(0.25, 0.5, 1, 2, 4, 8, 15, 30, 60),
+)
+REQUEST_SECONDS = Histogram(
+    "agent_http_request_seconds",
+    "How long an API request took, by route as it is declared (never a path with ids in it)",
+    ["method", "route", "status"],
+    buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
+)
 EXECUTING = Gauge("agent_runs_executing", "Runs this instance is executing right now")
 ATTEMPTS = Counter("agent_model_attempts_total", "Model attempts, by model and outcome", ["model", "status"])
 COST = Counter("agent_model_cost_usd_total", "What model attempts were charged, in US dollars")
 REFUSED = Counter("agent_budget_refused_total", "Answers a budget refused, by scope", ["scope"])
+GUARDED = Counter(
+    "agent_guardrail_total", "What an agent's own checks did, by check and action", ["check", "action"]
+)
 WORK_FAILED = Counter("agent_work_failed_total", "Due work that threw, by kind", ["kind"])
 
 _server: Any = None
@@ -53,6 +76,8 @@ def render() -> bytes:
     return generate_latest()
 
 
-def attempt(model: str, status: str, cost: Decimal) -> None:
+def attempt(model: str, status: str, cost: Decimal, seconds: float | None = None) -> None:
     ATTEMPTS.labels(model=model, status=status).inc()
+    if seconds is not None:
+        ATTEMPT_SECONDS.labels(model=model, status=status).observe(seconds)
     COST.inc(float(cost))

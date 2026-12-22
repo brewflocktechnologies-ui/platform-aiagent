@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -25,7 +25,10 @@ class Settings(BaseSettings):
 
     ui_dir: str = "ui"
 
+    # The agent this release ships with. It answers every conversation that names no agent of the tenant's
     agent_spec: str = "agents/support.yaml"
+    # The most a tenant's own agent may let one run cost, in US dollars, whatever its definition asks
+    agent_max_run_cost: Decimal = Decimal(5)
     # Off only where there is no database behind the API (unit tests)
     run_workers: bool = True
     run_lease_seconds: float = 30
@@ -48,6 +51,21 @@ class Settings(BaseSettings):
     ragflow_url: str | None = None
     ragflow_api_key: SecretStr | None = None
     models: str = "agents/models.yaml"
+    # Tenants may give their own provider keys (ADR-0024). The gateway must then have its database:
+    # compose.byok.yaml sets both
+    model_credentials: bool = False
+    # Which knowledge base answers a search (ADR-0025)
+    knowledge_provider: Literal["ragflow", "r2r"] = "ragflow"
+    r2r_url: str | None = None
+    r2r_api_key: SecretStr | None = None
+    # R2R scores on another scale than RAGFlow: its own evidence floor, in place of every agent's
+    r2r_score_floor: float | None = Field(default=None, ge=0, le=1)
+
+    @field_validator("r2r_score_floor", mode="before")
+    @classmethod
+    def _unset(cls, given: object) -> object:
+        return None if given == "" else given  # Compose passes an unset value as an empty one
+
     # Tracing to Langfuse, local or cloud. Unset: nothing is sent. Message text only when trace_content
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
+from uuid import UUID
 
 import pytest
 from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage
@@ -10,7 +11,7 @@ from langchain_core.outputs import ChatGenerationChunk
 from pydantic import Field
 
 from agent_platform.models.mock import MockChatModel
-from agent_platform.models.router import ModelUnavailable, Router, transient
+from agent_platform.models.router import ModelUnavailable, Own, Router, transient
 
 
 class Scripted(MockChatModel):
@@ -123,3 +124,114 @@ def test_a_model_that_keeps_failing_is_left_alone_for_a_while() -> None:
 def test_when_no_model_answers_the_caller_is_told() -> None:
     with pytest.raises(ModelUnavailable):
         ask(Router({"p": [("a", Scripted(script=[Refused()]))]}))
+
+
+def test_the_settings_of_a_call_reach_the_model_with_the_request() -> None:
+    seen: list[dict[str, Any]] = []
+
+    class Recording(MockChatModel):
+        async def _astream(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            seen.append(kwargs)
+            async for chunk in super()._astream(messages, *args, **kwargs):
+                yield chunk
+
+    router = Router({"p": [("mock", Recording())]})
+
+    async def on_text(_text: str) -> None:
+        return None
+
+    asked = {"temperature": 0.2, "top_p": 0.9}
+    asyncio.run(router.stream("p", [HumanMessage(content="hi")], [], 100, on_text, None, asked))
+    assert {k: seen[0][k] for k in ("temperature", "top_p", "max_tokens")} == asked | {"max_tokens": 100}
+
+
+# --- a tenant's own provider key (ADR-0024) -----------------------------------------------------------------
+
+T1, T2 = UUID(int=1), UUID(int=2)
+
+
+def keyed(shared: dict[str, Scripted], copies: dict[tuple[UUID, str], Scripted]) -> Router:
+    own = Own({"a": "anthropic", "b": "gemini"}, lambda tenant, model: copies[tenant, model])
+    return Router({"p": list(shared.items())}, own=own, backoff=0, trip_after=1)
+
+
+def asked(router: Router, keys: tuple[UUID, frozenset[str]] | None) -> list[tuple[str, bool]]:
+    async def unseen(_: str) -> None:
+        return None
+
+    async def go() -> Any:
+        return await router.stream("p", [HumanMessage(content="hi")], [], 100, unseen, keys=keys)
+
+    try:
+        return [(a.model, a.ok) for a in asyncio.run(go())[1]]
+    except ModelUnavailable:
+        return []
+
+
+def test_a_tenant_with_its_own_key_is_answered_with_it_and_recorded_under_the_models_name() -> None:
+    shared, copy = {"a": Scripted(), "b": Scripted()}, Scripted()
+    router = keyed(shared, {(T1, "a"): copy})
+    assert asked(router, (T1, frozenset({"anthropic"}))) == [("a", True)]  # priced as the model it is
+    assert (copy.calls, shared["a"].calls) == (1, 0)
+    assert asked(router, (T2, frozenset())) == [("a", True)] and shared["a"].calls == 1
+    assert asked(router, None) == [("a", True)] and copy.calls == 1
+
+
+def test_a_refused_tenant_key_never_falls_back_to_the_platforms_key_for_that_provider() -> None:
+    shared = {"a": Scripted()}
+    router = keyed(shared, {(T1, "a"): Scripted(script=[Refused()])})
+    assert asked(router, (T1, frozenset({"anthropic"}))) == []
+    assert shared["a"].calls == 0
+
+
+def test_what_a_tenants_key_does_to_a_model_is_not_held_against_it_for_others() -> None:
+    shared = {"a": Scripted(), "b": Scripted()}
+    router = keyed(shared, {(T1, "a"): Scripted(script=[Refused(), Refused()])})
+    # The tenant's copy fails and rests; the next model of the chain is another provider's, with our key
+    assert asked(router, (T1, frozenset({"anthropic"}))) == [("a", False), ("b", True)]
+    assert asked(router, (T1, frozenset({"anthropic"}))) == [("b", True)]  # resting, for this tenant
+    assert asked(router, (T2, frozenset())) == [("a", True)]  # and for nobody else
+
+
+def test_an_attempt_answered_with_the_tenants_key_is_recorded_as_such() -> None:
+    """So that a report can tell what the provider bills the tenant from what it bills us."""
+    marked: list[tuple[str, bool]] = []
+
+    class Counting:
+        async def hold(self, model: str, size: int, most: int) -> tuple[UUID, Any]:
+            return UUID(int=0), 0
+
+        async def settle(self, held: Any, model: str, spent: int, **said: Any) -> None:
+            marked.append((model, said["own_key"]))
+
+    async def unseen(_: str) -> None:
+        return None
+
+    router = keyed({"a": Scripted(), "b": Scripted()}, {(T1, "a"): Scripted()})
+    for keys in ((T1, frozenset({"anthropic"})), None):
+        asyncio.run(
+            router.stream("p", [HumanMessage(content="hi")], [], 100, unseen, Counting(), keys=keys)  # type: ignore[arg-type]
+        )
+    assert marked == [("a", True), ("a", False)]
+
+
+def test_text_the_caller_kept_to_itself_does_not_stop_a_second_try() -> None:
+    """Third review: an answer of a promised shape is not shown in parts, yet a break in the middle of it
+    counted as "failed after output was shown" and was never tried again."""
+
+    async def kept(_: str) -> bool:
+        return False
+
+    async def shown(_: str) -> None:
+        return None
+
+    def attempts(on_text: Any) -> list[tuple[str, bool]]:
+        router = Router({"p": [("a", Scripted(script=["mid"])), ("b", Scripted())]}, backoff=0)
+        try:
+            done = asyncio.run(router.stream("p", [HumanMessage(content="hi")], [], 9, on_text))
+            return [(a.model, a.ok) for a in done[1]]
+        except ModelUnavailable:
+            return []
+
+    assert attempts(shown) == []  # shown to a person: never said twice
+    assert attempts(kept) == [("a", False), ("a", True)]  # kept back: asked again, and answered

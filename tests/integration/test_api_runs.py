@@ -252,20 +252,48 @@ def test_t17_a_person_and_a_tenant_may_send_only_so_many_messages_a_minute(
 
 def test_t24_every_admin_route_refuses_a_member(call: Callable[..., Any]) -> None:
     limit = {"hard_limit": "1"}
-    bodies = {
+    bodies: dict[tuple[str, str], dict[str, Any] | None] = {
         ("GET", "/api/v1/admin/budgets"): None,
         ("PUT", "/api/v1/admin/budgets/user"): limit,
         ("PUT", "/api/v1/admin/tenants/{tenant_id}/budget"): limit,
         ("DELETE", "/api/v1/admin/users/{user_id}/memory"): None,
         ("GET", "/api/v1/admin/audit"): None,
         ("GET", "/api/v1/admin/costs"): None,
+        ("GET", "/api/v1/admin/catalogue"): None,
+        ("GET", "/api/v1/admin/runs"): None,
+        ("GET", "/api/v1/admin/runs/{run_id}"): None,
+        ("GET", "/api/v1/admin/approvals"): None,
+        ("GET", "/api/v1/admin/knowledge-sources"): None,
+        ("GET", "/api/v1/admin/model-credentials"): None,
+        ("PUT", "/api/v1/admin/model-credentials/{provider}"): {"key": "not-a-real-key"},
+        ("DELETE", "/api/v1/admin/model-credentials/{provider}"): None,
+        ("GET", "/api/v1/admin/agents"): None,
+        # with a definition that is wrong and a name that is taken: a member is told neither (found by review)
+        ("POST", "/api/v1/admin/agents"): {"slug": "support", "name": "Refused", "definition": {}},
+        ("POST", "/api/v1/admin/agents/validate"): {"definition": {}},
+        ("GET", "/api/v1/admin/agents/{slug}"): None,
+        ("PATCH", "/api/v1/admin/agents/{slug}"): {"name": "Refused", "definition": {}},
+        ("POST", "/api/v1/admin/agents/{slug}/clone"): {"slug": "support", "name": "Refused"},
+        ("POST", "/api/v1/admin/agents/{slug}/publish"): {"changelog": "refused"},
+        ("GET", "/api/v1/admin/agents/{slug}/versions"): None,
+        ("GET", "/api/v1/admin/agents/{slug}/versions/{number}"): None,
+        ("PUT", "/api/v1/admin/agents/{slug}/aliases/{alias}"): {"version": 1},
+        ("POST", "/api/v1/admin/agents/{slug}/archive"): None,
     }
     # the committed description of the API, which `tasks.py check` holds equal to the code
     described = json.loads(Path("docs/api/openapi.json").read_text(encoding="utf-8"))["paths"]
     found = {(m.upper(), path) for path, methods in described.items() if "/admin/" in path for m in methods}
     assert found == set(bodies), "a new admin route: add it here, with a body that is valid"
     for (method, path), body in bodies.items():
-        concrete = path.removeprefix("/api/v1").format(tenant_id=A, user_id=ALICE)
+        concrete = path.removeprefix("/api/v1").format(
+            tenant_id=A,
+            user_id=ALICE,
+            slug="support",
+            alias="production",
+            number=1,
+            provider="anthropic",
+            run_id=A,
+        )
         refused = call(method, concrete, "alice", A, **({"json": body} if body else {}))
         assert (refused.status_code, refused.json()["code"]) == (403, "FORBIDDEN"), (method, path)
 
@@ -308,3 +336,97 @@ def test_an_administrator_reads_what_the_tenant_spent(call: Callable[..., Any], 
     assert call("PUT", path, "root", A, json=limit, claims=PLATFORM_ADMIN).status_code == 204
     again = call("GET", "/admin/costs", "olga", A).json()
     assert again["over_limit_projected"] is (Decimal(again["projected_today"]) > spent * 2)
+
+
+# --- what an administrator looks at (ADR-0026) --------------------------------------------------------------
+
+
+FRESH = f"DELETE FROM agent.conversation WHERE tenant_id = '{A}'"
+
+
+@pytest.fixture
+def fresh() -> Iterator[None]:
+    """Before, and after whether the test passed or not: a run left waiting for an approval made the next
+    file's approval test fail with it, which looked like a test that fails now and then."""
+    admin(FRESH)
+    yield
+    admin(FRESH)
+
+
+def test_an_administrator_lists_runs_and_reads_one_without_what_was_said(
+    call: Callable[..., Any], no_budgets: None, fresh: None
+) -> None:
+    canary = "the heron flies at dusk"
+    assert answer_to(call, canary)[0] == f"Mock answer to: {canary}"
+    second = call("POST", "/conversations", "alice", A, json={"title": "api"}).json()["id"]
+    told = {"text": "remember that my plan is Team"}  # stops for the person's confirmation
+    assert call("POST", f"/conversations/{second}/messages", "alice", A, json=told).status_code == 202
+    for _ in range(100):
+        listed = call("GET", "/admin/runs", "olga", A)
+        if listed.json()[0]["status"] == "WAITING_APPROVAL":
+            break
+        time.sleep(0.1)
+    assert listed.status_code == 200 and canary not in listed.text
+    waiting, done = listed.json()  # newest first
+    assert (waiting["status"], done["status"]) == ("WAITING_APPROVAL", "COMPLETED")
+    assert done["agent"] is None and done["kind"] == "TURN" and done["user_id"] == str(ALICE)
+    assert Decimal(done["cost"]) > 0 and done["model_attempts"] >= 1 and done["finished_at"]
+
+    only = call("GET", "/admin/runs?status=COMPLETED&limit=1", "olga", A).json()
+    assert [r["id"] for r in only] == [done["id"]]
+    older = call("GET", "/admin/runs", "olga", A, params={"before": waiting["created_at"]}).json()
+    # with the id as well, a run made in the same instant as the last of a page is not skipped
+    exact = {"before": waiting["created_at"], "before_id": waiting["id"]}
+    assert call("GET", "/admin/runs", "olga", A, params=exact).json() == older
+    assert [r["id"] for r in older] == [done["id"]]
+    assert call("GET", "/admin/runs?agent=support", "olga", A).json() == listed.json()
+    assert call("GET", "/admin/runs?agent=nobody", "olga", A).json() == []
+    assert call("GET", "/admin/runs?status=DONE", "olga", A).status_code == 400
+
+    one = call("GET", f"/admin/runs/{done['id']}", "olga", A)
+    detail = one.json()
+    assert canary not in one.text and detail["trace_id"] is None  # tracing is off in tests
+    assert [s["about"] for s in detail["steps"] if s["type"] == "node.entered"][:2] == [
+        "precheck",
+        "assemble_context",
+    ]
+    assert "message.delta" not in {s["type"] for s in detail["steps"]}
+    assert {(a["model"], a["status"]) for a in detail["attempts"]} == {("mock", "OK")}
+    assert sum(Decimal(a["cost"]) for a in detail["attempts"]) == Decimal(detail["cost"])
+    assert detail["versions"]["prices"] and detail["approvals"] == []
+    paused = call("GET", f"/admin/runs/{waiting['id']}", "olga", A).json()
+    assert [(a["tool"], a["mode"], a["status"]) for a in paused["approvals"]] == [
+        ("memory_write", "USER_CONFIRM", "PENDING")
+    ]
+
+    history = call("GET", "/admin/approvals", "olga", A)
+    assert [a["run_id"] for a in history.json()] == [waiting["id"]] and "Team" not in history.text
+    assert call("GET", "/admin/approvals?status=APPROVED", "olga", A).json() == []
+    # and another tenant's run is not found, whoever asks
+    assert call("GET", f"/admin/runs/{done['id']}", "olga", B).status_code in (403, 404)
+    assert call("GET", f"/admin/runs/{A}", "olga", A).status_code == 404
+    # two runs made in the same instant: each page has one, none is lost and none comes twice
+    admin(f"UPDATE agent.run SET created_at = '2026-01-01T00:00:00Z' WHERE tenant_id = '{A}'")
+    first = call("GET", "/admin/runs?limit=1", "olga", A).json()
+    cursor = {"before": first[0]["created_at"], "before_id": first[0]["id"]}
+    second = call("GET", "/admin/runs", "olga", A, params=cursor).json()
+    assert {r["id"] for r in first + second} == {waiting["id"], done["id"]} and len(first + second) == 2
+    assert call("GET", "/admin/runs", "olga", A, params={"before_id": done["id"]}).status_code == 400
+
+
+def test_an_administrator_sees_the_tenants_knowledge_sources(call: Callable[..., Any]) -> None:
+    admin(
+        f"DELETE FROM agent.knowledge_source WHERE tenant_id IN ('{A}', '{B}'); "
+        "INSERT INTO agent.knowledge_source (tenant_id, audience, dataset_id, name, created_by, provider) "
+        "VALUES "
+        f"('{A}', 'customer', 'ds-1', 'customer', 'test', 'ragflow'), "
+        f"('{A}', 'customer', 'col-1', 'customer', 'test', 'r2r'), "
+        f"('{B}', 'staff', 'ds-2', 'staff', 'test', 'ragflow')"
+    )
+    seen = call("GET", "/admin/knowledge-sources", "olga", A).json()
+    assert (seen["provider"], seen["configured"]) == ("ragflow", False)
+    assert [(s["provider"], s["audience"], s["dataset_id"]) for s in seen["sources"]] == [
+        ("r2r", "customer", "col-1"),
+        ("ragflow", "customer", "ds-1"),
+    ]
+    admin(f"DELETE FROM agent.knowledge_source WHERE tenant_id IN ('{A}', '{B}')")

@@ -1,23 +1,45 @@
-"""Every text the service itself puts in front of a model, apart from the AgentSpec's instructions. A change
-here is a new VERSION, which is pinned on each run beside the spec and the prices.
+"""Every text the service itself puts in front of a model, apart from the AgentSpec's instructions. VERSION
+is the hash of this file, pinned on each run beside the spec and the prices: a change here is a new version
+without anyone remembering to say so.
 
 Text that came from a conversation is always inside tags and called data: a model is told what it is
 before it reads it.
 """
 
+import hashlib
 import json
 import re
+from pathlib import Path
+from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
 from agent_platform.spec import AgentSpec
 
-VERSION = "3"
+# Line ends are left out of the hash: a checkout on Windows and the Linux image give the same version
+VERSION = hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
 SUMMARY_WORDS = 120
 
 
-def _inside(tag: str, text: str) -> str:
-    return f"<{tag}>\n{text.replace(f'</{tag}>', '')}\n</{tag}>"
+def inert(text: str) -> str:
+    """The text with nothing in it that reads as a tag: no closing of the fence it is in, no opening of
+    another one, in whatever spelling. Hunting for the closing tag instead missed some (ADR-0026)."""
+    # Only what can begin a tag: without it nothing reads as one, and "Settings > Billing" stays as written
+    return text.replace("<", "&lt;")
+
+
+def _named(name: str) -> str:
+    """A document's name inside an attribute: one line, no quote, nothing that opens or closes a tag."""
+    return inert(" ".join(name.replace('"', "").split())).replace(">", "&gt;")
+
+
+def fenced(tag: str, text: str, *, made: bool = False) -> str:
+    """The text as data between two tags. `made` is for a text this module built itself out of fences
+    (the passages of a search), which is not made inert a second time."""
+    return f"<{tag}>\n{text if made else inert(text)}\n</{tag}>"
+
+
+_inside = fenced
 
 
 NOTHING_FOUND = "No passage in the knowledge base matches. Say that you could not find it; do not guess."
@@ -28,8 +50,8 @@ def passages(numbered: list[tuple[int, str, str]]) -> str:
     if not numbered:
         return NOTHING_FOUND
     shown = "\n".join(
-        f'<passage n="{n}" source="{name.replace(chr(34), "")}">\n'
-        f"{text.replace('</passage>', '')}\n</passage>"
+        # A document's name is its uploader's text as much as its content is: one line, no quote, no tag
+        f'<passage n="{n}" source="{_named(name)}">\n{inert(text)}\n</passage>'
         for n, name, text in numbered
     )
     return (
@@ -183,3 +205,21 @@ def read_triage(text: str, spec: AgentSpec) -> tuple[str | None, str]:
         category if isinstance(category, str) and category in spec.routing else None,
         " ".join(summary.split()) if isinstance(summary, str) else "",
     )
+
+
+# --- an answer of a fixed shape (ADR-0021) ------------------------------------------------------------------
+
+
+def response_format(schema: dict[str, Any]) -> dict[str, Any]:
+    """What the provider is asked for, in the form every OpenAI-protocol gateway takes."""
+    return {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}
+
+
+CITE_AGAIN = (
+    "Answer the person's last message again, from the passages above only, and name each passage you use "
+    "by its number in square brackets, like [1]. If the passages do not answer it, say so."
+)
+SHAPE_AGAIN = (
+    "Answer the person's last message again as one JSON object of exactly the required shape, "
+    "and nothing else."
+)
