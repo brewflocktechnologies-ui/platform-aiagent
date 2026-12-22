@@ -23,5 +23,12 @@ The shared decision log. One file per decision: context, decision, alternatives,
 | [0017](0017-console-without-framework.md) | Console in plain HTML, CSS, JavaScript | Accepted | Fills PRD gap |
 | [0018](0018-evaluation.md) | Deterministic graders gate; judges advise | Accepted | PRD's calibrated judge deferred |
 | [0019](0019-toolchain.md) | Toolchain and library choices | Accepted | — |
+| [0020](0020-agent-registry.md) | Agent registry: a tenant's own agents, immutable versions, aliases | Accepted | — |
+| [0021](0021-definition-completeness.md) | Sampling, answer shape, per-agent tool approval, wording; the catalogue | Accepted | — |
+| [0022](0022-specialised-agent.md) | A specialised agent beside the shipped one; whose documents an agent reads | Accepted | — |
+| [0023](0023-regression-gate.md) | Regression gate: baseline, fingerprint in CI, an advisory judge | Accepted | — |
+| [0024](0024-tenant-provider-keys.md) | Claude; a tenant's own provider key, kept by the gateway | Accepted | — |
+| [0025](0025-knowledge-provider.md) | A second knowledge base behind the port (R2R); datasets per provider | Accepted, adapter not run against a server | — |
+| [0026](0026-guardrails-observability-admin.md) | An agent's own checks; traces without Langfuse, latency figures; read-only routes for an administrator | Accepted | — |
 
 "Accepted" means accepted by the Phase 0 architecture review, not yet proven by implementation. "Revised" means changed in response to the independent review recorded in `docs/PROJECT_STATUS.md`.

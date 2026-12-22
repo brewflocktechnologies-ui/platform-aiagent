@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from agent_platform.safety import StreamFilter, sanitise
+from agent_platform.safety import StreamFilter, redact_personal, sanitise
 
 HOSTS = frozenset({"docs.example.com"})
 CASES = [
@@ -73,3 +73,63 @@ def test_t22_a_rule_for_the_assistant_is_told_from_a_fact_about_a_person(value: 
     from agent_platform.safety import RULE
 
     assert bool(RULE.search(value)) == is_rule
+
+
+# --- what says who a person is (ADR-0026) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "count"),
+    [
+        ("write to jo.smith+billing@example.co.uk please", "write to [email address] please", 1),
+        ("call +44 20 7946 0958 or (020) 7946 0958", "call [telephone number] or [telephone number]", 2),
+        ("my number is 555-867-5309.", "my number is [telephone number].", 1),
+        ("jo@example.com, +1 415 555 2671", "[email address], [telephone number]", 2),
+        # not a telephone number: an order, a version, a date, an amount, a short number
+        ("order 4471 of 2026-12-22, version 3.14.1, 1,200.50 dollars", None, 0),
+        ("it took 30 40 minutes", None, 0),
+        ("nothing personal here", None, 0),
+        # found by review: what is not a person's address or number, and what was missed
+        ("install react@18.2.0 from git@github.com:org/repo.git", None, 0),
+        ("at 2026-12-22 14:30 from 192.168.100.200, 100.00 200.00 owed, on 22-12-2026 10 came", None, 0),
+        ("ring 98765 43210 or 1-800-555-0199", "ring [telephone number] or [telephone number]", 2),
+        ("mobile:07700 900123, (415)555-2671", "mobile:[telephone number], [telephone number]", 2),
+        # second review: what a support agent must still be able to read
+        ("ORD 12345 67890, order #12345-67890, ticket 2024-001234-56, zip 90210 1234", None, 0),
+        ("parcel 1Z 999 AA1 01 2345 6784 to GB29 NWBK 6016 1331 9268 19, pages 100-200 300-400", None, 0),
+        ("call me in 10 15 minutes about invoice 2026 000123 4567", None, 0),
+        # third review: grouped as a telephone number and named as something else
+        ("Order ID: 202-555-0147, RMA 800-123-4567, your code is 123 456 7890", None, 0),
+        ("Settings > Billing, tracking no 940 011 0200", None, 0),
+        ("joe@site.org:) call us on 0800 123 4567", "[email address]:) call us on [telephone number]", 2),
+        (
+            "phone number 07700 900123, telephone 9876543210",
+            "phone number [telephone number], telephone [telephone number]",
+            2,
+        ),
+        ("about my order, call 03-12-3456789", "about my order, call [telephone number]", 1),
+        ("Jo (jo@example.com).", "Jo ([email address]).", 1),
+    ],
+)
+def test_addresses_and_telephone_numbers_are_named_not_given(
+    text: str, expected: str | None, count: int
+) -> None:
+    assert redact_personal(text) == (expected or text, count)
+
+
+def test_redacting_twice_changes_nothing_more() -> None:
+    once, found = redact_personal("jo@example.com or +44 20 7946 0958")
+    assert found == 2 and redact_personal(once) == (once, 0)
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    ["1-" * 10000, "x@" + "a." * 10000, "a" * 20000 + "@", "call " + "1 " * 10000, "+" + "1-" * 10000],
+)
+def test_redaction_takes_no_longer_for_a_message_made_to_slow_it(hostile: str) -> None:
+    """Found by review: 1.6 seconds for one message of the longest length, on the event loop."""
+    import time
+
+    started = time.perf_counter()
+    redact_personal(hostile)
+    assert time.perf_counter() - started < 0.25

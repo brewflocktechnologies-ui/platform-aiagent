@@ -62,13 +62,14 @@ class Meter:
         usage: dict[str, Any] | None = None,
         error: Exception | None = None,
         shown: bool = False,
+        own_key: bool = False,
     ) -> Invocation:
         """What the attempt is charged:
         - answered with usage: the usage at the pinned prices;
         - answered without usage: the whole hold, recorded as USAGE_MISSING;
         - failed before anything could have been billed (refused, unreachable): nothing;
         - failed where the provider may have worked (a timeout, a break mid-answer): the whole hold."""
-        fields: dict[str, Any] = {"latency_ms": latency_ms}
+        fields: dict[str, Any] = {"latency_ms": latency_ms, "own_key": own_key}
         if error is None:
             used = normalise(usage)
             if used is None:
@@ -90,5 +91,5 @@ class Meter:
         # stays: the executor that took over charges it in full as ORPHANED, or the reaper does.
         async with self._write() as conn:
             await ledger.settle(conn, self._claim.tenant_id, held[0], inv)
-        metrics.attempt(model, status, cost)
+        metrics.attempt(model, status, cost, latency_ms / 1000)
         return inv

@@ -25,6 +25,8 @@ jobs:
       - run: uv run lint-imports
       - run: uv run pip-audit --skip-editable
       - run: uv run pytest -q tests/unit
+      # The regression gate (ADR-0023): what decides the agent's answers is what the baseline measured
+      - run: uv run tasks.py eval-gate
       - run: docker compose config --quiet
         env:
           AGENT_DB_PASSWORD: ci-only

@@ -32,6 +32,26 @@ def _tokens(text: object) -> int:
     return len(str(text)) // 4 + 1
 
 
+def _shape(kwargs: dict[str, Any]) -> dict[str, Any] | None:
+    """The JSON Schema asked for with `response_format`, as a real provider is asked."""
+    schema = (kwargs.get("response_format") or {}).get("json_schema", {}).get("schema")
+    return schema if isinstance(schema, dict) else None
+
+
+def _shaped(schema: dict[str, Any], text: str) -> Any:
+    """The simplest value of a schema's type, with the answer as every string. It follows `type`,
+    `properties` and `enum` and nothing finer, so a schema with a finer rule gets an answer that breaks
+    it: that is how the tests play a model that does not keep to the shape."""
+    if "enum" in schema:
+        return schema["enum"][0]
+    kind = schema.get("type")
+    if kind == "object":
+        return {name: _shaped(part, text) for name, part in schema.get("properties", {}).items()}
+    if kind == "array":
+        return []
+    return {"string": text, "integer": 0, "number": 0, "boolean": False}.get(str(kind))
+
+
 class MockChatModel(BaseChatModel):
     @property
     def _llm_type(self) -> str:
@@ -39,6 +59,14 @@ class MockChatModel(BaseChatModel):
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable[Any, AIMessage]:
         return self.bind(tools=list(tools), **kwargs)
+
+    def _reply(self, messages: list[BaseMessage], kwargs: dict[str, Any]) -> AIMessage:
+        """The answer, in the shape that was asked for with `response_format` when one was."""
+        whole = self._answer(messages, kwargs.get("tools", []))
+        shape = _shape(kwargs)
+        if not shape or whole.tool_calls:
+            return whole
+        return whole.model_copy(update={"content": json.dumps(_shaped(shape, str(whole.content)))})
 
     def _answer(self, messages: list[BaseMessage], tools: list[dict[str, Any]]) -> AIMessage:
         last = messages[-1]
@@ -117,14 +145,12 @@ class MockChatModel(BaseChatModel):
     def _generate(
         self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any
     ) -> ChatResult:
-        return ChatResult(
-            generations=[ChatGeneration(message=self._answer(messages, kwargs.get("tools", [])))]
-        )
+        return ChatResult(generations=[ChatGeneration(message=self._reply(messages, kwargs))])
 
     async def _astream(
         self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any
     ) -> AsyncIterator[ChatGenerationChunk]:
-        whole = self._answer(messages, kwargs.get("tools", []))
+        whole = self._reply(messages, kwargs)
         words = re.findall(r"\S+\s*", str(whole.content)) or [""]
         sorting = "Reply with one JSON object" in str(messages[0].content)
         slow = (

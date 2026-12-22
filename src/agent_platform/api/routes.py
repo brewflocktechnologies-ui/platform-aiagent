@@ -11,12 +11,24 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, Field, PlainSerializer, ValidationError, model_validator
+from pydantic import BaseModel, Field, PlainSerializer, SecretStr, ValidationError, model_validator
 
 from agent_platform.api.auth import Caller, Identity, caller, identity
 from agent_platform.api.errors import ApiError
+from agent_platform.models.vault import Vault, VaultUnavailable
+from agent_platform.observability import tracing
 from agent_platform.observability.logging import log
-from agent_platform.persistence import audit, conversations, idempotency, ledger, memory, runs
+from agent_platform.persistence import (
+    agents,
+    audit,
+    conversations,
+    credentials,
+    idempotency,
+    ledger,
+    memory,
+    overview,
+    runs,
+)
 from agent_platform.persistence.conversations import Conversation, Message
 from agent_platform.persistence.db import (
     Conn,
@@ -26,9 +38,37 @@ from agent_platform.persistence.db import (
     ping,
     tenant_transaction,
 )
+from agent_platform.runtime import validate
+from agent_platform.spec import Definition, digest_of
 
 health = APIRouter()
-api = APIRouter(prefix="/api/v1")
+
+
+class Problem(BaseModel):
+    """How every refusal is answered (RFC 9457, `application/problem+json`). `code` is stable."""
+
+    type: str
+    title: str
+    status: int
+    code: str
+    request_id: str | None
+    # Only where the request was understood and a field of it is wrong: the rule, never the value
+    errors: list[dict[str, Any]] | None = None
+
+
+_REFUSALS: dict[int | str, dict[str, Any]] = {
+    status: {"model": Problem, "description": what, "content": {"application/problem+json": {}}}
+    for status, what in {
+        400: "The request is not valid",
+        401: "No token, or one that is not accepted",
+        403: "Not a member of the tenant, or without the permission",
+        404: "Not there, for this tenant",
+        409: "Not in the state the request needs",
+        422: "A definition that cannot be published: `errors` says why, field by field",
+        429: "Too many requests, or a budget is used up",
+    }.items()
+}
+api = APIRouter(prefix="/api/v1", responses=_REFUSALS)
 
 
 @health.get("/healthz")
@@ -72,16 +112,27 @@ async def me(who: Annotated[Identity, Depends(identity)]) -> Me:
     return Me(subject=who.subject, platform_admin=who.platform_admin)
 
 
+Slug = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
+
+
 class NewConversation(BaseModel):
     title: str | None = Field(default=None, max_length=200)
+    # Which agent answers: one of `GET /agents`. Left out: the agent this release ships with
+    agent: Slug | None = None
 
 
 @api.post("/conversations", status_code=201)
 async def create_conversation(
     body: NewConversation, request: Request, who: Annotated[Caller, Depends(caller)]
 ) -> Conversation:
+    """A conversation belongs to one agent from its first message to its last."""
     async with inside_tenant(request, who, "agent.use") as (conn, principal):
-        return await conversations.create(conn, principal, body.title)
+        agent_id = None
+        if body.agent is not None and body.agent != request.app.state.builtin.name:
+            agent_id = await agents.usable(conn, principal.tenant_id, body.agent)
+            if agent_id is None:
+                raise ApiError(422, "AGENT_NOT_AVAILABLE", "No such agent, or it is not published")
+        return await conversations.create(conn, principal, body.title, agent_id)
 
 
 @api.get("/conversations")
@@ -219,7 +270,7 @@ async def close_conversation(
     conversation_id: UUID, request: Request, who: Annotated[Caller, Depends(caller)]
 ) -> Closed:
     """Ends a conversation: it takes no further message. Closing a closed one changes nothing."""
-    remember = request.app.state.spec.memory.episodes
+    remember = request.app.state.builtin.memory.episodes
     try:
         async with inside_tenant(request, who, "agent.use") as (conn, principal):
             closed = await runs.close(conn, principal, conversation_id, remember)
@@ -281,15 +332,29 @@ async def forget_user(user_id: UUID, request: Request, who: Annotated[Caller, De
     log.info("memory_erased", by=str(p.user_id), rows=gone)
 
 
+# One way to page every list (found by review: each had its own, or none). A list by time, newest first,
+# takes `before` and `before_id`: the `created_at` and `id` of the last item of the page before. A list by
+# name or number takes the last name (`after`) or number (`before`). `limit` everywhere.
+Limit = Annotated[int, Query(ge=1, le=500)]
+
+
+def _cursor(before: datetime | None, before_id: UUID | None) -> None:
+    if before_id is not None and before is None:  # half a cursor would silently be page one again
+        raise ApiError(400, "INVALID_REQUEST", "The request is not valid")
+
+
 @api.get("/admin/audit")
 async def read_audit(
     request: Request,
     who: Annotated[Caller, Depends(caller)],
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    limit: Limit = 100,
+    before: datetime | None = None,
+    before_id: UUID | None = None,
 ) -> list[audit.Event]:
     """The tenant's latest recorded actions, newest first."""
     async with inside_tenant(request, who, "agent.admin") as (conn, p):
-        return await audit.recent(conn, p.tenant_id, limit)
+        _cursor(before, before_id)
+        return await audit.recent(conn, p.tenant_id, limit, before, before_id)
 
 
 class RunStatus(BaseModel):
@@ -380,6 +445,9 @@ class Used(BaseModel):
     day: date
     model: str
     status: str
+    # True: answered with the tenant's own provider key, which the provider bills to the tenant. `cost` is
+    # then what it would have cost at our prices, and it counts against the limits like any other
+    own_key: bool
     calls: int
     input_tokens: int
     output_tokens: int
@@ -512,3 +580,556 @@ async def set_tenant_budget(
     if not done:
         raise NOT_FOUND
     log.info("budget_changed", scope="TENANT", tenant_id=str(tenant_id), by=who.subject)
+
+
+# --- agents (ADR-0020) ------------------------------------------------------------------------------------
+
+
+class AgentView(BaseModel):
+    """An agent a conversation can be started with."""
+
+    slug: str
+    name: str
+    description: str | None
+    status: str
+    # The agent this release ships with: it can be cloned, not changed
+    builtin: bool
+    # The version that answers new messages. None: not published yet
+    production_version: int | None
+
+
+class AgentDetail(AgentView):
+    id: UUID | None
+    parent_agent_id: UUID | None
+    draft: dict[str, Any] | None
+    draft_updated_at: datetime | None
+    aliases: dict[str, int]
+
+
+class NewAgent(BaseModel):
+    slug: Slug
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    # The first draft. Checked for its shape here, and against what the release offers when published
+    definition: dict[str, Any] | None = None
+
+
+class AgentChanges(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    definition: dict[str, Any] | None = None
+    # `draft_updated_at` as it was read: the change is refused when somebody saved the draft since
+    unchanged_since: datetime | None = None
+
+
+class Clone(BaseModel):
+    slug: Slug
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class ToCheck(BaseModel):
+    definition: dict[str, Any]
+
+
+class Checked(BaseModel):
+    valid: bool
+    problems: list[validate.Problem]
+
+
+class Publication(BaseModel):
+    changelog: str | None = Field(default=None, max_length=2000)
+
+
+class Pointer(BaseModel):
+    version: int = Field(gt=0)
+
+
+Alias = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{1,30}$")]
+BUILTIN = ApiError(409, "BUILTIN_AGENT", "The agent of the release cannot be changed: clone it")
+SLUG_TAKEN = ApiError(409, "SLUG_TAKEN", "There is already an agent of that name")
+# Instructions are at most 8000 characters; this bounds everything else a draft can carry
+DRAFT_BYTES = 32_000
+
+
+def _builtin(request: Request) -> AgentDetail:
+    spec = request.app.state.builtin
+    return AgentDetail(
+        id=None,
+        slug=spec.name,
+        name=spec.name.capitalize(),
+        description="The agent this release ships with",
+        status="ACTIVE",
+        builtin=True,
+        production_version=spec.version,
+        parent_agent_id=None,
+        draft=None,
+        draft_updated_at=None,
+        aliases={agents.PRODUCTION: spec.version},
+    )
+
+
+def _draft(request: Request, definition: dict[str, Any]) -> dict[str, Any]:
+    """A draft is kept only in the shape of a definition, so that what is stored is bounded. Whether it
+    may be published is asked when it is."""
+    parsed, problems = validate.check(definition, request.app.state.offer)
+    if parsed is None:
+        raise ApiError(
+            422,
+            "INVALID_DEFINITION",
+            "The definition is not valid",
+            errors=[p.model_dump() for p in problems],
+        )
+    stored = parsed.stored()
+    if len(str(stored)) > DRAFT_BYTES:
+        raise ApiError(422, "INVALID_DEFINITION", "The definition is too large")
+    return stored
+
+
+def _view(found: agents.Agent) -> AgentView:
+    return AgentView(**found.model_dump(include=set(AgentView.model_fields) - {"builtin"}), builtin=False)
+
+
+def _detail(found: agents.Detail) -> AgentDetail:
+    return AgentDetail(**found.model_dump(), builtin=False)
+
+
+@api.get("/agents")
+async def list_agents(request: Request, who: Annotated[Caller, Depends(caller)]) -> list[AgentView]:
+    """The agents a conversation can be started with: the one of the release, and the tenant's own that
+    are published."""
+    async with inside_tenant(request, who, "agent.use") as (conn, principal):
+        own = await agents.list_for(conn, principal.tenant_id)
+    shipped = AgentView(**_builtin(request).model_dump(include=set(AgentView.model_fields)))
+    return [shipped, *(_view(a) for a in own if a.production_version is not None)]
+
+
+@api.get("/admin/agents")
+async def manage_agents(
+    request: Request,
+    who: Annotated[Caller, Depends(caller)],
+    limit: Limit = 200,
+    after: Slug | None = None,
+) -> list[AgentView]:
+    """Every agent of the tenant by name, unpublished and archived ones included. The agent of the
+    release comes first, on the first page only. For the next page, `after` is the last `slug`."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        own = await agents.list_for(conn, principal.tenant_id, True, limit, after)
+    if after is not None:
+        return [_view(a) for a in own]
+    shipped = AgentView(**_builtin(request).model_dump(include=set(AgentView.model_fields)))
+    return [shipped, *(_view(a) for a in own)]
+
+
+@api.post("/admin/agents", status_code=201)
+async def create_agent(
+    body: NewAgent, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> AgentDetail:
+    """A new agent of the tenant, as a draft. It answers nobody until it is published."""
+    try:
+        async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+            # Inside, so after the permission: a member is told only that they may not (T24), never what
+            # is wrong with what they sent. Checking a definition reads nothing and calls nothing
+            draft = _draft(request, body.definition) if body.definition is not None else None
+            if body.slug == request.app.state.builtin.name:
+                raise SLUG_TAKEN
+            return _detail(
+                await agents.create(conn, principal, body.slug, body.name, body.description, draft)
+            )
+    except agents.SlugTaken:
+        raise SLUG_TAKEN from None
+
+
+@api.post("/admin/agents/validate")
+async def validate_agent(body: ToCheck, request: Request, who: Annotated[Caller, Depends(caller)]) -> Checked:
+    """Whether a definition could be published, and everything that stops it. Nothing is stored."""
+    async with inside_tenant(request, who, "agent.admin"):
+        pass
+    _, problems = validate.check(body.definition, request.app.state.offer)
+    return Checked(valid=not problems, problems=problems)
+
+
+@api.get("/admin/agents/{slug}")
+async def read_agent(slug: Slug, request: Request, who: Annotated[Caller, Depends(caller)]) -> AgentDetail:
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        found = await agents.get(conn, principal.tenant_id, slug)
+    if slug == request.app.state.builtin.name:
+        return _builtin(request)
+    if found is None:
+        raise NOT_FOUND
+    return _detail(found)
+
+
+@api.patch("/admin/agents/{slug}")
+async def change_agent(
+    slug: Slug, body: AgentChanges, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> AgentDetail:
+    """Changes the name, the description or the draft. Nothing a person talks to changes until the draft
+    is published."""
+    changes = body.model_dump(exclude_unset=True, include={"name", "description"})
+    try:
+        async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+            if body.definition is not None:  # after the permission, as in create_agent
+                changes["draft"] = _draft(request, body.definition)
+            if slug == request.app.state.builtin.name:
+                raise BUILTIN
+            saved = await agents.save(conn, principal, slug, changes, body.unchanged_since)
+    except agents.DraftChanged:
+        raise ApiError(
+            409, "DRAFT_CHANGED", "The draft was saved by somebody else since you read it"
+        ) from None
+    if saved is None:
+        raise NOT_FOUND
+    return _detail(saved)
+
+
+@api.post("/admin/agents/{slug}/clone", status_code=201)
+async def clone_agent(
+    slug: Slug, body: Clone, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> AgentDetail:
+    """A new agent whose draft is what the given one answers with now: the way to a specialised agent."""
+    builtin = request.app.state.builtin
+    try:
+        async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+            if body.slug == builtin.name:
+                raise SLUG_TAKEN
+            if slug == builtin.name:
+                source, parent = builtin.stored(), None
+            else:
+                origin = await agents.get(conn, principal.tenant_id, slug)
+                number = origin.production_version if origin else None
+                if origin is None or number is None:
+                    raise NOT_FOUND
+                frozen = await agents.version(conn, principal.tenant_id, slug, number)
+                assert frozen is not None  # noqa: S101  the alias points at it
+                source, parent = frozen.definition, origin.id
+            made = await agents.create(
+                conn, principal, body.slug, body.name, body.description, source, parent
+            )
+            return _detail(made)
+    except agents.SlugTaken:
+        raise SLUG_TAKEN from None
+
+
+@api.post("/admin/agents/{slug}/publish", status_code=201)
+async def publish_agent(
+    slug: Slug, body: Publication, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> agents.Version:
+    """Freezes the draft as the next version and makes it the one that answers new messages. A run already
+    queued or under way keeps the version it started with."""
+    try:
+        async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+            if slug == request.app.state.builtin.name:
+                raise BUILTIN
+            found = await agents.get(conn, principal.tenant_id, slug, lock=True)
+            if found is None:
+                raise NOT_FOUND
+            if found.draft is None:
+                raise agents.NothingToPublish
+            parsed, problems = validate.check(found.draft, request.app.state.offer)
+            if parsed is None or problems:
+                raise ApiError(
+                    422,
+                    "INVALID_DEFINITION",
+                    "The draft cannot be published",
+                    errors=[p.model_dump() for p in problems],
+                )
+            stored = parsed.stored()
+            made = await agents.publish(conn, principal, slug, stored, digest_of(stored), body.changelog)
+    except agents.NothingToPublish:
+        raise ApiError(409, "NOTHING_TO_PUBLISH", "There is no draft, or it is already published") from None
+    assert made is not None  # noqa: S101  the agent was found and locked above
+    log.info("agent_published", slug=slug, version=made.version, by=str(principal.user_id))
+    return made
+
+
+@api.get("/admin/agents/{slug}/versions")
+async def list_versions(
+    slug: Slug,
+    request: Request,
+    who: Annotated[Caller, Depends(caller)],
+    limit: Limit = 200,
+    before: Annotated[int | None, Query(ge=1)] = None,
+) -> list[agents.Version]:
+    """An agent's published versions, newest first. For the next page, `before` is the last `version`."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        found = await agents.versions(conn, principal.tenant_id, slug, limit, before)
+    if slug == request.app.state.builtin.name:
+        return [] if before is not None else [_shipped_version(request)]  # it has the one
+    if found is None:
+        raise NOT_FOUND
+    return found
+
+
+def _shipped_version(request: Request) -> agents.VersionDetail:
+    spec = request.app.state.builtin
+    return agents.VersionDetail(
+        version=spec.version,
+        digest=spec.digest,
+        changelog=None,
+        created_by="release",
+        created_at=request.app.state.started,
+        definition=spec.stored(),
+    )
+
+
+@api.get("/admin/agents/{slug}/versions/{number}")
+async def read_version(
+    slug: Slug, number: int, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> agents.VersionDetail:
+    """A published definition, as the runs of that version were answered with it."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        found = await agents.version(conn, principal.tenant_id, slug, number)
+    shipped = request.app.state.builtin
+    if slug == shipped.name and number == shipped.version:
+        return _shipped_version(request)
+    if found is None:
+        raise NOT_FOUND
+    return found
+
+
+@api.put("/admin/agents/{slug}/aliases/{alias}", status_code=204)
+async def point_alias(
+    slug: Slug, alias: Alias, body: Pointer, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> None:
+    """Points an alias at a version. `production` is the version that answers new messages: pointing it
+    at an earlier version undoes a publication."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        if slug == request.app.state.builtin.name:
+            raise BUILTIN
+        moved = await agents.set_alias(conn, principal, slug, alias, body.version)
+    if not moved:
+        raise NOT_FOUND
+    log.info("agent_alias_moved", slug=slug, alias=alias, version=body.version, by=str(principal.user_id))
+
+
+@api.post("/admin/agents/{slug}/archive", status_code=204)
+async def archive_agent(slug: Slug, request: Request, who: Annotated[Caller, Depends(caller)]) -> None:
+    """No new conversation is started with an archived agent. Conversations under way go on."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        if slug == request.app.state.builtin.name:
+            raise BUILTIN
+        gone = await agents.archive(conn, principal, slug)
+    if not gone:
+        raise NOT_FOUND
+
+
+class Profile(BaseModel):
+    name: str
+    # Tried in this order: the next answers when the one before cannot
+    models: list[str]
+
+
+class Catalogue(BaseModel):
+    """What an agent of this release can be made of: the only values a definition may name."""
+
+    tools: list[validate.ToolInfo]
+    profiles: list[Profile]
+    # The most a definition may ask for, by the name of the limit
+    ceilings: dict[str, str]
+    approvals: list[str]
+    # The JSON Schema of a definition: what a form for one is built from, and what `definition` and
+    # `draft` are in every other route, where they are described only as an object
+    definition_schema: dict[str, Any]
+
+
+@api.get("/admin/catalogue")
+async def read_catalogue(request: Request, who: Annotated[Caller, Depends(caller)]) -> Catalogue:
+    """The tools, model profiles and upper limits a definition is checked against when it is published."""
+    async with inside_tenant(request, who, "agent.admin"):
+        pass
+    offer: validate.Offer = request.app.state.offer
+    return Catalogue(
+        tools=sorted(offer.tools.values(), key=lambda tool: tool.name),
+        profiles=[Profile(name=name, models=models) for name, models in sorted(offer.profiles.items())],
+        ceilings={name: str(most) for name, most in validate.ceilings(offer).items()},
+        approvals=list(validate.STRICTNESS),
+        definition_schema=Definition.model_json_schema(),
+    )
+
+
+# --- a tenant's own provider keys (ADR-0024) ----------------------------------------------------------------
+
+KEYS_OFF = ApiError(
+    409, "MODEL_CREDENTIALS_OFF", "This installation does not take a tenant's own provider keys"
+)
+NO_PROVIDER = ApiError(404, "UNKNOWN_PROVIDER", "No model of that provider is offered")
+NOT_KEPT = ApiError(
+    502,
+    "KEY_NOT_KEPT",
+    "The model gateway did not answer. The change may be half done: send the request again",
+)
+Provider = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+
+
+class ProviderKey(BaseModel):
+    # Sent once and never returned: only its last four characters are kept here
+    key: SecretStr = Field(min_length=8, max_length=512)
+
+
+class Credentials(BaseModel):
+    # False: this installation uses its own keys only, and PUT answers 409
+    enabled: bool
+    providers: list[str]
+    credentials: list[credentials.Credential]
+    # provider -> its models in this release, and -> those the gateway holds this tenant's key for. A
+    # recorded provider with fewer held than offered has a model added since the key was given: send the
+    # key again. A provider held and not recorded is a removal that did not finish: send the DELETE again.
+    # `held` is None when the gateway did not answer
+    offered: dict[str, list[str]]
+    held: dict[str, list[str]] | None
+
+
+def _vault(request: Request, provider: str | None = None) -> Vault:
+    vault: Vault | None = request.app.state.vault
+    if vault is None:
+        raise KEYS_OFF
+    if provider is not None and provider not in vault.providers:
+        raise NO_PROVIDER
+    return vault
+
+
+@api.get("/admin/model-credentials")
+async def list_model_credentials(request: Request, who: Annotated[Caller, Depends(caller)]) -> Credentials:
+    """Which providers answer this tenant with the tenant's own key. A key itself is never returned."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        kept = await credentials.list_for(conn, principal.tenant_id)
+    vault: Vault | None = request.app.state.vault
+    held: dict[str, list[str]] | None = None
+    if vault is not None:
+        try:
+            held = await vault.held(principal.tenant_id)  # after the transaction: another service
+        except VaultUnavailable as error:
+            log.warning("model_credentials_not_read", reason=str(error))
+    return Credentials(
+        enabled=vault is not None,
+        providers=sorted(vault.providers) if vault else [],
+        credentials=kept,
+        offered=vault.offered if vault else {},
+        held=held,
+    )
+
+
+@api.put("/admin/model-credentials/{provider}")
+async def set_model_credential(
+    provider: Provider, body: ProviderKey, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> credentials.Credential:
+    """The tenant's own key for a provider, replacing the one before. From the next run on, that provider's
+    models answer this tenant with it and with no other. The key is not tried here: a wrong one shows as
+    runs that fail."""
+    async with inside_tenant(request, who, "agent.admin") as (_, principal):
+        pass
+    secret = body.key.get_secret_value().strip()
+    if len(secret) < 8:  # as the field says, of the key itself: spaces around it are not the key
+        raise ApiError(400, "INVALID_REQUEST", "The request is not valid")
+    try:
+        # Not inside a transaction: the gateway is another service
+        await _vault(request, provider).keep(principal.tenant_id, provider, secret)
+    except VaultUnavailable as error:
+        log.warning("model_credential_not_kept", provider=provider, reason=str(error))
+        raise NOT_KEPT from None
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        return await credentials.keep(conn, principal, provider, secret[-4:])
+
+
+@api.delete("/admin/model-credentials/{provider}", status_code=204)
+async def delete_model_credential(
+    provider: Provider, request: Request, who: Annotated[Caller, Depends(caller)]
+) -> None:
+    """Takes the key back. The record goes first, so no run asks for the key while the gateway forgets it;
+    the same request again finishes a removal the gateway did not answer."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, principal):
+        vault = _vault(request, provider)  # after the permission: a member learns nothing here
+        await credentials.forget(conn, principal, provider)
+    try:
+        await vault.forget(principal.tenant_id, provider)
+    except VaultUnavailable as error:
+        log.warning("model_credential_not_removed", provider=provider, reason=str(error))
+        raise NOT_KEPT from None
+
+
+# --- what an administrator looks at (ADR-0026) --------------------------------------------------------------
+
+RunState = Literal["QUEUED", "RUNNING", "WAITING_APPROVAL", "RESUMING", "COMPLETED", "FAILED", "CANCELLED"]
+ApprovalState = Literal["PENDING", "APPROVED", "REJECTED", "EXPIRED", "SUPERSEDED", "CANCELLED"]
+
+
+class RunView(overview.RunDetail):
+    # The run's trace, where traces are kept (Langfuse or the collector). None: tracing is off
+    trace_id: str | None
+
+
+class KnowledgeSources(BaseModel):
+    # The knowledge base this installation searches; a source of another one is kept and not searched
+    provider: str
+    configured: bool
+    sources: list[overview.Source]
+
+
+@api.get("/admin/runs")
+async def list_runs(
+    request: Request,
+    who: Annotated[Caller, Depends(caller)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    before: datetime | None = None,
+    before_id: UUID | None = None,
+    status: RunState | None = None,
+    agent: Slug | None = None,
+    conversation_id: UUID | None = None,
+) -> list[overview.Run]:
+    """The tenant's runs, newest first, with what each cost. For the next page, `before` and `before_id`
+    are the `created_at` and `id` of the last one. Not what was asked or answered: that is the
+    conversation."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, p):
+        _cursor(before, before_id)
+        return await overview.runs(
+            conn,
+            p.tenant_id,
+            request.app.state.builtin.name,
+            limit,
+            before,
+            before_id,
+            status,
+            agent,
+            conversation_id,
+        )
+
+
+@api.get("/admin/runs/{run_id}")
+async def read_run(run_id: UUID, request: Request, who: Annotated[Caller, Depends(caller)]) -> RunView:
+    """One run: its steps, model attempts with tokens and cost, the tools it called and the approvals it
+    asked for. Names, times and figures only."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, p):
+        found = await overview.run(conn, p.tenant_id, run_id)
+    if found is None:
+        raise NOT_FOUND
+    return RunView(**found.model_dump(), trace_id=tracing.trace_id(run_id))
+
+
+@api.get("/admin/approvals")
+async def approval_history(
+    request: Request,
+    who: Annotated[Caller, Depends(caller)],
+    limit: Limit = 50,
+    status: ApprovalState | None = None,
+    before: datetime | None = None,
+    before_id: UUID | None = None,
+) -> list[overview.Approval]:
+    """Every approval that was asked for in the tenant, newest first: who asked, who decided, how. What
+    is waiting for the caller's own decision is `GET /approvals`."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, p):
+        _cursor(before, before_id)
+        return await overview.approvals(conn, p.tenant_id, limit, status, None, before, before_id)
+
+
+@api.get("/admin/knowledge-sources")
+async def list_knowledge_sources(
+    request: Request, who: Annotated[Caller, Depends(caller)]
+) -> KnowledgeSources:
+    """The tenant's document collections, per audience. Documents are added with `knowledge-ingest`."""
+    async with inside_tenant(request, who, "agent.admin") as (conn, p):
+        found = await overview.sources(conn, p.tenant_id)
+    settings = request.app.state.settings
+    return KnowledgeSources(
+        provider=settings.knowledge_provider, configured=request.app.state.knowledge, sources=found
+    )

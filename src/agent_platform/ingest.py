@@ -9,7 +9,7 @@ import asyncio
 import sys
 from uuid import UUID
 
-from agent_platform.knowledge.ragflow import RagflowKnowledge
+from agent_platform.knowledge.providers import connect
 from agent_platform.persistence import knowledge as sources
 from agent_platform.persistence.db import create_pool, tenant_transaction
 from agent_platform.settings import Settings
@@ -17,18 +17,23 @@ from agent_platform.settings import Settings
 
 async def ingest(tenant_id: UUID, audience: str, name: str, content: bytes) -> str:
     settings = Settings()  # type: ignore[call-arg]  # read from the environment
-    if not settings.ragflow_url or not settings.ragflow_api_key:
-        return "RAGFLOW_URL and RAGFLOW_API_KEY are not set"
-    appliance = RagflowKnowledge(settings.ragflow_url, settings.ragflow_api_key.get_secret_value())
+    appliance = connect(settings)
+    if appliance is None:
+        return f"the address and key of the knowledge base ({settings.knowledge_provider}) are not set"
     try:
         async with create_pool(settings) as pool:
             async with tenant_transaction(pool, tenant_id) as conn:
-                mine = [d for d, a in (await sources.datasets(conn, tenant_id, (audience,))).items()]
+                mine = [
+                    d
+                    for d, a in (
+                        await sources.datasets(conn, tenant_id, (audience,), appliance.provider)
+                    ).items()
+                ]
             if not mine:
                 dataset_id = await appliance.create_dataset(f"{tenant_id}-{audience}")
                 async with tenant_transaction(pool, tenant_id) as conn:
                     kept = await sources.add(
-                        conn, tenant_id, audience, dataset_id, audience, "ingest-command"
+                        conn, tenant_id, audience, dataset_id, audience, "ingest-command", appliance.provider
                     )
                 if not kept:  # somebody else made it meanwhile: ours is not needed
                     await appliance.delete_dataset(dataset_id)

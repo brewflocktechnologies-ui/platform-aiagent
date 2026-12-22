@@ -25,9 +25,26 @@ class Unavailable(Exception):
 
 
 class Knowledge(Protocol):
+    # Which knowledge base this is, as `agent.knowledge_source.provider` names it
+    provider: str
+
     async def search(self, query: str, datasets: Collection[str], top_k: int, floor: float) -> list[Passage]:
         """The best passages of these datasets for the query, best first; none scoring below the floor.
         No datasets: no passages. Raises Unavailable."""
+        ...
+
+
+class Appliance(Knowledge, Protocol):
+    """A knowledge base that documents are also put into (the `ingest` command)."""
+
+    async def close(self) -> None: ...
+
+    async def create_dataset(self, name: str) -> str: ...
+
+    async def delete_dataset(self, dataset_id: str) -> None: ...
+
+    async def add_document(self, dataset_id: str, name: str, content: bytes, wait: float = 300) -> int:
+        """Returns the document's number of passages, once it can be found. Raises Unavailable."""
         ...
 
 
@@ -37,6 +54,7 @@ class InMemoryKnowledge:
 
     documents: list[Passage] = field(default_factory=list)
     down: bool = False
+    provider: str = "ragflow"
 
     async def search(self, query: str, datasets: Collection[str], top_k: int, floor: float) -> list[Passage]:
         if self.down:

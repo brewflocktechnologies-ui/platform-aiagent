@@ -10,6 +10,16 @@ model_list:
     litellm_params:
       model: gemini/gemini-3.1-flash-lite
       api_key: os.environ/GEMINI_API_KEY
+  # Anthropic, with the platform's own key. Without ANTHROPIC_API_KEY these answer 401, and only a tenant
+  # that gave its own key (ADR-0024) is answered by them
+  - model_name: claude-sonnet-5-5
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: claude-haiku-5-5
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
   # Used by RAGFlow, not by the agent (ADR-0008): what it embeds documents and questions with
   - model_name: gemini-embedding-001
     litellm_params:

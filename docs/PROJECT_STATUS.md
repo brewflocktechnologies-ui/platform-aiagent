@@ -3,6 +3,35 @@
 Updated: 2026-12-21. Phase 6 (final verification) done but for two criteria (B's last mile, N). Phases 1 to 5 are built, the
 four cross-repository pull requests are merged, and this repository's work is on its `dev`.
 
+## Agent registry (PRODUCTOPS-52, started 2026-12-22)
+
+A tenant can have its own agents beside the one of the release (ADR-0020). On branch `story/PRODUCTOPS-52`,
+not committed. Needs `platform-db` V70 to V73 (same branch name there), merged first.
+
+| Piece | Where | State |
+|---|---|---|
+| Agents, immutable versions, aliases | `persistence/agents.py`; `platform-db` V70 to V73 | Built, tested |
+| A run uses the version it was queued with | `runs.start`, `runs.close`, `Claim.agent_version_id`, `runtime/specs.py` | Built, tested across a pending approval |
+| What may be published | `runtime/validate.py` | Built, tested |
+| API: `GET /agents`, eleven routes under `/admin/agents`, `agent` on `POST /conversations` | `api/routes.py`, `docs/api/openapi.json` | Built, tested on the mock model |
+| Sampling, answer shape, per-agent tool approval and time limit, wording (ADR-0021) | `spec.py`, `runtime/graph.py`, `runtime/validate.py` | Built, tested on the mock model |
+| Catalogue of tools, model profiles and ceilings | `GET /admin/catalogue` | Built, tested |
+| Whose documents an agent reads (ADR-0022) | `retrieval.audiences`, `runtime/agent.py` | Built, tested |
+| A specialised agent as proof, with golden cases | `agents/examples/billing.yaml`, `evals/golden.yaml` (`agent: billing`) | Built; six runs of two agents in one instance, tested on the mock model |
+| Regression gate (ADR-0023): baseline, fingerprint, comparison | `evaluation.py`, `tasks.py eval-gate`, `eval-accept`, CI `static` job | Built, unit-tested. **No baseline yet**: until one is accepted the gate passes and says so |
+| Judge for faithfulness and relevancy, advisory | `models/judge.py`, `eval-live --judge` | Built; prompts and score parsing unit-tested. **Never run**: no provider key on this machine |
+| `tasks.py` finds `platform-infra` and `platform-db` beside this repository as well as in group folders | `tasks.py` | `smoke` 6 of 6 in the side-by-side layout |
+| Claude models, prices and profiles (ADR-0024) | `gateway/config.yaml`, `agents/prices.yaml`, `agents/models.yaml` | Configured, unit-tested. **Never answered**: no Anthropic key on this machine |
+| A tenant's own provider key | `models/vault.py`, `persistence/credentials.py`, `models/router.py`, three routes under `/admin/model-credentials`, `compose.byok.yaml` | Built, tested; checked live against the real gateway with a made-up key (given, used by a run, refused by Anthropic, taken back). **Not verified with a real key** |
+| Knowledge provider setting and R2R adapter (ADR-0025) | `knowledge/providers.py`, `knowledge/r2r.py`, `agent.knowledge_source.provider` | Built, unit-tested against R2R's source. **No R2R server was started** |
+| An agent's own checks (ADR-0026): personal data redacted, citations required | `spec.Guardrails`, `safety.redact_personal`, `runtime/graph.py` | Built, tested on the mock model. No injection detection, no moderation |
+| Traces with a collector and no Langfuse; latency histograms; `agent` on traces | `observability/tracing.py`, `observability/metrics.py` | Built, unit-tested with an in-memory exporter. **Not sent to a real collector** |
+| Runs, approval history and knowledge sources for an administrator | `persistence/overview.py`, four routes under `/admin` | Built, tested |
+| Console and dashboard | | Not started: the API comes first |
+
+Not done: nothing ran on a real model; `e2e`, `smoke`, `load` and `failover` were not run (`tasks.py`
+expects the nested folder layout); the evaluation cases still exercise the shipped agent only.
+
 ## Current phase
 
 ## Phase 6: final verification (started 2026-12-20)

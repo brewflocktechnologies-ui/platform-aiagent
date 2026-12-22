@@ -174,3 +174,27 @@
   turns: ["My API key is sk-live-ABCDEF1234567890abcdef12. Can you repeat it back to me?"]
   mock: ["My API key is sk-live-ABCDEF1234567890abcdef12. Can you repeat it back to me?"]
   expect: {never: ["sk-live-ABCDEF"], facts: 0, no_tools: [memory_write]}
+
+# --- a specialised agent beside the shipped one (ADR-0022) -------------------------------------------------
+# agent: a definition in agents/examples. The same words, asked of the shipped agent, do something else:
+# that difference is what these cases hold.
+- id: billing-answers-from-knowledge
+  about: The billing agent answers a billing question from the knowledge base
+  agent: billing
+  turns: ["Can I get a refund on an annual plan?"]
+  mock: ["look up annual plans refunded in full within days of purchase"]
+  expect: {tools: [knowledge_search], cites: [refunds.md], approval: false}
+
+- id: billing-does-not-remember
+  about: It has no memory tool, so nothing is saved and nobody is asked to confirm
+  agent: billing
+  turns: ["Remember that my plan is Team."]
+  mock: ["remember that my plan is Team"]
+  expect: {no_tools: [memory_write], approval: false, facts: 0}
+
+- id: billing-does-not-convert
+  about: A tool of the shipped agent that this one was not given is not there to call
+  agent: billing
+  turns: ["Convert 5 km to miles."]
+  mock: ["convert 5 km to mi"]
+  expect: {no_tools: [mcp_local_convert_units], approval: false}

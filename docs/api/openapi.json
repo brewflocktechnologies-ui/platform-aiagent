@@ -1,59 +1,297 @@
 {
   "components": {
     "schemas": {
-      "Approval": {
-        "description": "What a person is asked to decide: made by code from the stored call, never the model's words.",
+      "AgentChanges": {
         "properties": {
-          "arguments": {
-            "additionalProperties": true,
-            "title": "Arguments",
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "unchanged_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged Since"
+          }
+        },
+        "title": "AgentChanges",
+        "type": "object"
+      },
+      "AgentDetail": {
+        "properties": {
+          "aliases": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Aliases",
             "type": "object"
           },
-          "conversation_id": {
-            "format": "uuid",
-            "title": "Conversation Id",
-            "type": "string"
+          "builtin": {
+            "title": "Builtin",
+            "type": "boolean"
           },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
-          "expires_at": {
-            "format": "date-time",
-            "title": "Expires At",
-            "type": "string"
+          "draft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft"
+          },
+          "draft_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Updated At"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "title": "Name",
             "type": "string"
           },
-          "mode": {
-            "title": "Mode",
+          "parent_agent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Agent Id"
+          },
+          "production_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production Version"
+          },
+          "slug": {
+            "title": "Slug",
             "type": "string"
           },
-          "run_id": {
-            "format": "uuid",
-            "title": "Run Id",
-            "type": "string"
-          },
-          "tool": {
-            "title": "Tool",
+          "status": {
+            "title": "Status",
             "type": "string"
           }
         },
         "required": [
+          "slug",
+          "name",
+          "description",
+          "status",
+          "builtin",
+          "production_version",
           "id",
-          "conversation_id",
-          "run_id",
-          "tool",
-          "arguments",
-          "mode",
-          "created_at",
-          "expires_at"
+          "parent_agent_id",
+          "draft",
+          "draft_updated_at",
+          "aliases"
         ],
-        "title": "Approval",
+        "title": "AgentDetail",
+        "type": "object"
+      },
+      "AgentView": {
+        "description": "An agent a conversation can be started with.",
+        "properties": {
+          "builtin": {
+            "title": "Builtin",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "production_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production Version"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "description",
+          "status",
+          "builtin",
+          "production_version"
+        ],
+        "title": "AgentView",
+        "type": "object"
+      },
+      "Attempt": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "own_key": {
+            "title": "Own Key",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "model",
+          "status",
+          "input_tokens",
+          "output_tokens",
+          "cost",
+          "latency_ms",
+          "error",
+          "own_key",
+          "at"
+        ],
+        "title": "Attempt",
         "type": "object"
       },
       "Budgets": {
@@ -80,6 +318,107 @@
           "on_hold"
         ],
         "title": "Budgets",
+        "type": "object"
+      },
+      "Catalogue": {
+        "description": "What an agent of this release can be made of: the only values a definition may name.",
+        "properties": {
+          "approvals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approvals",
+            "type": "array"
+          },
+          "ceilings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Ceilings",
+            "type": "object"
+          },
+          "definition_schema": {
+            "additionalProperties": true,
+            "title": "Definition Schema",
+            "type": "object"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/Profile"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolInfo"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools",
+          "profiles",
+          "ceilings",
+          "approvals",
+          "definition_schema"
+        ],
+        "title": "Catalogue",
+        "type": "object"
+      },
+      "Checked": {
+        "properties": {
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/agent_platform__runtime__validate__Problem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid",
+          "problems"
+        ],
+        "title": "Checked",
+        "type": "object"
+      },
+      "Clone": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "pattern": "^[a-z][a-z0-9-]{1,62}$",
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "Clone",
         "type": "object"
       },
       "Closed": {
@@ -110,6 +449,18 @@
       },
       "Conversation": {
         "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -193,6 +544,93 @@
           "over_limit_projected"
         ],
         "title": "Costs",
+        "type": "object"
+      },
+      "Credential": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "key_hint": {
+            "title": "Key Hint",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "key_hint",
+          "created_at",
+          "created_by"
+        ],
+        "title": "Credential",
+        "type": "object"
+      },
+      "Credentials": {
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/Credential"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held"
+          },
+          "offered": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Offered",
+            "type": "object"
+          },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "providers",
+          "credentials",
+          "offered",
+          "held"
+        ],
+        "title": "Credentials",
         "type": "object"
       },
       "Decided": {
@@ -369,17 +807,30 @@
         "title": "Fact",
         "type": "object"
       },
-      "HTTPValidationError": {
+      "KnowledgeSources": {
         "properties": {
-          "detail": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "sources": {
             "items": {
-              "$ref": "#/components/schemas/ValidationError"
+              "$ref": "#/components/schemas/Source"
             },
-            "title": "Detail",
+            "title": "Sources",
             "type": "array"
           }
         },
-        "title": "HTTPValidationError",
+        "required": [
+          "provider",
+          "configured",
+          "sources"
+        ],
+        "title": "KnowledgeSources",
         "type": "object"
       },
       "LimitInEffect": {
@@ -475,8 +926,65 @@
         "title": "Message",
         "type": "object"
       },
+      "NewAgent": {
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "pattern": "^[a-z][a-z0-9-]{1,62}$",
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "NewAgent",
+        "type": "object"
+      },
       "NewConversation": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9-]{1,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "title": {
             "anyOf": [
               {
@@ -557,6 +1065,76 @@
         "title": "NewMessage",
         "type": "object"
       },
+      "Pointer": {
+        "properties": {
+          "version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "Pointer",
+        "type": "object"
+      },
+      "Profile": {
+        "properties": {
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "models"
+        ],
+        "title": "Profile",
+        "type": "object"
+      },
+      "ProviderKey": {
+        "properties": {
+          "key": {
+            "format": "password",
+            "maxLength": 512,
+            "minLength": 8,
+            "title": "Key",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "ProviderKey",
+        "type": "object"
+      },
+      "Publication": {
+        "properties": {
+          "changelog": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changelog"
+          }
+        },
+        "title": "Publication",
+        "type": "object"
+      },
       "Remembered": {
         "properties": {
           "episodes": {
@@ -581,6 +1159,112 @@
         "title": "Remembered",
         "type": "object"
       },
+      "Run": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "executing_ms": {
+            "title": "Executing Ms",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_attempts": {
+            "title": "Model Attempts",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "conversation_id",
+          "user_id",
+          "kind",
+          "status",
+          "reason",
+          "created_at",
+          "finished_at",
+          "executing_ms",
+          "agent",
+          "agent_version",
+          "cost",
+          "model_attempts"
+        ],
+        "title": "Run",
+        "type": "object"
+      },
       "RunStatus": {
         "properties": {
           "status": {
@@ -592,6 +1276,207 @@
           "status"
         ],
         "title": "RunStatus",
+        "type": "object"
+      },
+      "RunView": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/agent_platform__persistence__overview__Approval"
+            },
+            "title": "Approvals",
+            "type": "array"
+          },
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "executing_ms": {
+            "title": "Executing Ms",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_attempts": {
+            "title": "Model Attempts",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCall"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "versions": {
+            "additionalProperties": true,
+            "title": "Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "conversation_id",
+          "user_id",
+          "kind",
+          "status",
+          "reason",
+          "created_at",
+          "finished_at",
+          "executing_ms",
+          "agent",
+          "agent_version",
+          "cost",
+          "model_attempts",
+          "versions",
+          "steps",
+          "attempts",
+          "tools",
+          "approvals",
+          "trace_id"
+        ],
+        "title": "RunView",
+        "type": "object"
+      },
+      "Source": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "audience",
+          "name",
+          "dataset_id",
+          "created_at",
+          "created_by"
+        ],
+        "title": "Source",
         "type": "object"
       },
       "Started": {
@@ -606,6 +1491,110 @@
           "run_id"
         ],
         "title": "Started",
+        "type": "object"
+      },
+      "Step": {
+        "properties": {
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "about",
+          "at"
+        ],
+        "title": "Step",
+        "type": "object"
+      },
+      "ToCheck": {
+        "properties": {
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "title": "ToCheck",
+        "type": "object"
+      },
+      "ToolCall": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "at"
+        ],
+        "title": "ToolCall",
+        "type": "object"
+      },
+      "ToolInfo": {
+        "description": "A tool as the catalogue shows it.",
+        "properties": {
+          "approval": {
+            "title": "Approval",
+            "type": "string"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "timeout": {
+            "title": "Timeout",
+            "type": "number"
+          },
+          "writes": {
+            "title": "Writes",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "approval",
+          "timeout",
+          "writes",
+          "arguments"
+        ],
+        "title": "ToolInfo",
         "type": "object"
       },
       "Used": {
@@ -639,6 +1628,10 @@
             "title": "Output Tokens",
             "type": "integer"
           },
+          "own_key": {
+            "title": "Own Key",
+            "type": "boolean"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -648,6 +1641,7 @@
           "day",
           "model",
           "status",
+          "own_key",
           "calls",
           "input_tokens",
           "output_tokens",
@@ -686,44 +1680,313 @@
         "title": "UsedBy",
         "type": "object"
       },
-      "ValidationError": {
+      "Version": {
         "properties": {
-          "ctx": {
-            "title": "Context",
+          "changelog": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changelog"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "digest",
+          "changelog",
+          "created_by",
+          "created_at"
+        ],
+        "title": "Version",
+        "type": "object"
+      },
+      "VersionDetail": {
+        "properties": {
+          "changelog": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changelog"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
             "type": "object"
           },
-          "input": {
-            "title": "Input"
+          "digest": {
+            "title": "Digest",
+            "type": "string"
           },
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "digest",
+          "changelog",
+          "created_by",
+          "created_at",
+          "definition"
+        ],
+        "title": "VersionDetail",
+        "type": "object"
+      },
+      "agent_platform__api__routes__Problem": {
+        "description": "How every refusal is answered (RFC 9457, `application/problem+json`). `code` is stable.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
                 },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
           },
-          "msg": {
-            "title": "Message",
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
             "type": "string"
           },
           "type": {
-            "title": "Error Type",
+            "title": "Type",
             "type": "string"
           }
         },
         "required": [
-          "loc",
-          "msg",
-          "type"
+          "type",
+          "title",
+          "status",
+          "code",
+          "request_id"
         ],
-        "title": "ValidationError",
+        "title": "Problem",
+        "type": "object"
+      },
+      "agent_platform__persistence__overview__Approval": {
+        "properties": {
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "requester_id": {
+            "format": "uuid",
+            "title": "Requester Id",
+            "type": "string"
+          },
+          "reviewer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Id"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "conversation_id",
+          "tool",
+          "mode",
+          "status",
+          "requester_id",
+          "reviewer_id",
+          "created_at",
+          "decided_at",
+          "expires_at"
+        ],
+        "title": "Approval",
+        "type": "object"
+      },
+      "agent_platform__persistence__runs__Approval": {
+        "description": "What a person is asked to decide: made by code from the stored call, never the model's words.",
+        "properties": {
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          },
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "conversation_id",
+          "run_id",
+          "tool",
+          "arguments",
+          "mode",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "Approval",
+        "type": "object"
+      },
+      "agent_platform__runtime__validate__Problem": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "problem"
+        ],
+        "title": "Problem",
         "type": "object"
       }
     }
@@ -734,6 +1997,1846 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/agents": {
+      "get": {
+        "description": "Every agent of the tenant by name, unpublished and archived ones included. The agent of the\nrelease comes first, on the first page only. For the next page, `after` is the last `slug`.",
+        "operationId": "manage_agents_api_v1_admin_agents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z][a-z0-9-]{1,62}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentView"
+                  },
+                  "title": "Response Manage Agents Api V1 Admin Agents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Manage Agents"
+      },
+      "post": {
+        "description": "A new agent of the tenant, as a draft. It answers nobody until it is published.",
+        "operationId": "create_agent_api_v1_admin_agents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAgent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Create Agent"
+      }
+    },
+    "/api/v1/admin/agents/validate": {
+      "post": {
+        "description": "Whether a definition could be published, and everything that stops it. Nothing is stored.",
+        "operationId": "validate_agent_api_v1_admin_agents_validate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Checked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Validate Agent"
+      }
+    },
+    "/api/v1/admin/agents/{slug}": {
+      "get": {
+        "operationId": "read_agent_api_v1_admin_agents__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Read Agent"
+      },
+      "patch": {
+        "description": "Changes the name, the description or the draft. Nothing a person talks to changes until the draft\nis published.",
+        "operationId": "change_agent_api_v1_admin_agents__slug__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentChanges"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Change Agent"
+      }
+    },
+    "/api/v1/admin/agents/{slug}/aliases/{alias}": {
+      "put": {
+        "description": "Points an alias at a version. `production` is the version that answers new messages: pointing it\nat an earlier version undoes a publication.",
+        "operationId": "point_alias_api_v1_admin_agents__slug__aliases__alias__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "alias",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,30}$",
+              "title": "Alias",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pointer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Point Alias"
+      }
+    },
+    "/api/v1/admin/agents/{slug}/archive": {
+      "post": {
+        "description": "No new conversation is started with an archived agent. Conversations under way go on.",
+        "operationId": "archive_agent_api_v1_admin_agents__slug__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Archive Agent"
+      }
+    },
+    "/api/v1/admin/agents/{slug}/clone": {
+      "post": {
+        "description": "A new agent whose draft is what the given one answers with now: the way to a specialised agent.",
+        "operationId": "clone_agent_api_v1_admin_agents__slug__clone_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Clone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Clone Agent"
+      }
+    },
+    "/api/v1/admin/agents/{slug}/publish": {
+      "post": {
+        "description": "Freezes the draft as the next version and makes it the one that answers new messages. A run already\nqueued or under way keeps the version it started with.",
+        "operationId": "publish_agent_api_v1_admin_agents__slug__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publication"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Publish Agent"
+      }
+    },
+    "/api/v1/admin/agents/{slug}/versions": {
+      "get": {
+        "description": "An agent's published versions, newest first. For the next page, `before` is the last `version`.",
+        "operationId": "list_versions_api_v1_admin_agents__slug__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Version"
+                  },
+                  "title": "Response List Versions Api V1 Admin Agents  Slug  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "List Versions"
+      }
+    },
+    "/api/v1/admin/agents/{slug}/versions/{number}": {
+      "get": {
+        "description": "A published definition, as the runs of that version were answered with it.",
+        "operationId": "read_version_api_v1_admin_agents__slug__versions__number__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,62}$",
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Read Version"
+      }
+    },
+    "/api/v1/admin/approvals": {
+      "get": {
+        "description": "Every approval that was asked for in the tenant, newest first: who asked, who decided, how. What\nis waiting for the caller's own decision is `GET /approvals`.",
+        "operationId": "approval_history_api_v1_admin_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "PENDING",
+                    "APPROVED",
+                    "REJECTED",
+                    "EXPIRED",
+                    "SUPERSEDED",
+                    "CANCELLED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/agent_platform__persistence__overview__Approval"
+                  },
+                  "title": "Response Approval History Api V1 Admin Approvals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Approval History"
+      }
+    },
     "/api/v1/admin/audit": {
       "get": {
         "description": "The tenant's latest recorded actions, newest first.",
@@ -749,6 +3852,40 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
             }
           },
           {
@@ -799,15 +3936,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Read Audit"
@@ -862,15 +4066,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Read Budgets"
@@ -928,18 +4199,215 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Set User Budget"
+      }
+    },
+    "/api/v1/admin/catalogue": {
+      "get": {
+        "description": "The tools, model profiles and upper limits a definition is checked against when it is published.",
+        "operationId": "read_catalogue_api_v1_admin_catalogue_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalogue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Read Catalogue"
       }
     },
     "/api/v1/admin/costs": {
@@ -1003,18 +4471,1005 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Read Costs"
+      }
+    },
+    "/api/v1/admin/knowledge-sources": {
+      "get": {
+        "description": "The tenant's document collections, per audience. Documents are added with `knowledge-ingest`.",
+        "operationId": "list_knowledge_sources_api_v1_admin_knowledge_sources_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeSources"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "List Knowledge Sources"
+      }
+    },
+    "/api/v1/admin/model-credentials": {
+      "get": {
+        "description": "Which providers answer this tenant with the tenant's own key. A key itself is never returned.",
+        "operationId": "list_model_credentials_api_v1_admin_model_credentials_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Credentials"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "List Model Credentials"
+      }
+    },
+    "/api/v1/admin/model-credentials/{provider}": {
+      "delete": {
+        "description": "Takes the key back. The record goes first, so no run asks for the key while the gateway forgets it;\nthe same request again finishes a removal the gateway did not answer.",
+        "operationId": "delete_model_credential_api_v1_admin_model_credentials__provider__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Delete Model Credential"
+      },
+      "put": {
+        "description": "The tenant's own key for a provider, replacing the one before. From the next run on, that provider's\nmodels answer this tenant with it and with no other. The key is not tried here: a wrong one shows as\nruns that fail.",
+        "operationId": "set_model_credential_api_v1_admin_model_credentials__provider__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Credential"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Set Model Credential"
+      }
+    },
+    "/api/v1/admin/runs": {
+      "get": {
+        "description": "The tenant's runs, newest first, with what each cost. For the next page, `before` and `before_id`\nare the `created_at` and `id` of the last one. Not what was asked or answered: that is the\nconversation.",
+        "operationId": "list_runs_api_v1_admin_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "QUEUED",
+                    "RUNNING",
+                    "WAITING_APPROVAL",
+                    "RESUMING",
+                    "COMPLETED",
+                    "FAILED",
+                    "CANCELLED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z][a-z0-9-]{1,62}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Run"
+                  },
+                  "title": "Response List Runs Api V1 Admin Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "List Runs"
+      }
+    },
+    "/api/v1/admin/runs/{run_id}": {
+      "get": {
+        "description": "One run: its steps, model attempts with tokens and cost, the tools it called and the approvals it\nasked for. Names, times and figures only.",
+        "operationId": "read_run_api_v1_admin_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "Read Run"
       }
     },
     "/api/v1/admin/tenants/{tenant_id}/budget": {
@@ -1063,15 +5518,82 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Set Tenant Budget"
@@ -1129,18 +5651,219 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Forget User"
+      }
+    },
+    "/api/v1/agents": {
+      "get": {
+        "description": "The agents a conversation can be started with: the one of the release, and the tenant's own that\nare published.",
+        "operationId": "list_agents_api_v1_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentView"
+                  },
+                  "title": "Response List Agents Api V1 Agents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
+          }
+        },
+        "summary": "List Agents"
       }
     },
     "/api/v1/approvals": {
@@ -1187,7 +5910,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/Approval"
+                    "$ref": "#/components/schemas/agent_platform__persistence__runs__Approval"
                   },
                   "title": "Response List Approvals Api V1 Approvals Get",
                   "type": "array"
@@ -1196,15 +5919,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "List Approvals"
@@ -1279,15 +6069,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Decide Approval"
@@ -1345,20 +6202,88 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "List Conversations"
       },
       "post": {
+        "description": "A conversation belongs to one agent from its first message to its last.",
         "operationId": "create_conversation_api_v1_conversations_post",
         "parameters": [
           {
@@ -1415,15 +6340,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Create Conversation"
@@ -1488,15 +6480,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Close Conversation"
@@ -1593,15 +6652,82 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
-              "application/json": {
+              "application/problem+json": {},
+              "text/event-stream": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {},
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              }
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {},
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              }
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {},
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              }
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {},
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              }
+            },
+            "description": "Not in the state the request needs"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {},
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              }
+            },
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {},
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              }
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Events"
@@ -1669,15 +6795,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "List Messages"
@@ -1768,15 +6961,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Send Message"
@@ -1814,15 +7074,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Me"
@@ -1869,15 +7196,82 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Forget Me"
@@ -1930,15 +7324,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "List Memory"
@@ -1995,15 +7456,82 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Delete Episode"
@@ -2061,15 +7589,82 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Delete Fact"
@@ -2133,15 +7728,82 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "The request is not valid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "No token, or one that is not accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not a member of the tenant, or without the permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not there, for this tenant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not in the state the request needs"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
                 }
-              }
+              },
+              "application/problem+json": {}
             },
-            "description": "Validation Error"
+            "description": "A definition that cannot be published: `errors` says why, field by field"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/agent_platform__api__routes__Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too many requests, or a budget is used up"
           }
         },
         "summary": "Cancel Run"

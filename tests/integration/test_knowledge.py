@@ -17,6 +17,7 @@ from agent_platform.persistence.db import Pool, Principal, tenant_transaction
 from agent_platform.runtime import prompts
 from agent_platform.runtime.agent import Agent
 from agent_platform.runtime.lifecycle import Runs
+from agent_platform.spec import AgentSpec, Guardrails
 from tests.integration.conftest import BOB, SPEC, A, B, admin, wipe
 from tests.integration.test_lifecycle import WHO, events, fetch, status
 
@@ -169,5 +170,168 @@ def test_an_answer_that_cites_nothing_real_has_no_sources_and_is_recorded(stack:
         assert stored["sources"] == []  # a number that names no passage is no source
         seen = await events(pool, run_id)
         assert seen.count("answer.uncited") == 1 and "message.retracted" not in seen
+
+    stack(work)
+
+
+# --- the agent's own checks (ADR-0026) --------------------------------------------------------------------
+
+
+class Stubborn(Forgetful):
+    """Asked again for its sources, still names none."""
+
+    def _answer(self, messages: list[BaseMessage], tools: list[dict[str, Any]]) -> AIMessage:
+        if messages[-1].content == prompts.CITE_AGAIN:
+            return AIMessage(content="Refunds exist.")
+        return super()._answer(messages, tools)
+
+
+def guarded(**checks: str) -> AgentSpec:
+    return SPEC.model_copy(update={"guardrails": Guardrails(**checks)})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("rule", "said", "actions"),
+    [
+        ("retry", "Refunds exist.", ["retried", "passed"]),
+        ("require", SPEC.wording.unsupported, ["retried", "refused"]),
+    ],
+)
+def test_an_agent_that_wants_citations_asks_once_more_and_then_does_as_it_was_told(
+    stack: Any, rule: str, said: str, actions: list[str]
+) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        router = Router({name: [("mock", Stubborn())] for name in SPEC.profiles})
+        executor = Runs(pool, "live", agent(knowledge=Seen(), router=router, spec=guarded(citations=rule)))
+        run_id, stored = await answer(pool, executor, "look up annual plans refunded")
+        assert await status(pool, run_id) == "COMPLETED"
+        assert (stored["content"], stored["sources"]) == (said, [])
+        log = await fetch(
+            pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s ORDER BY id", run_id
+        )
+        assert [e["payload"]["action"] for e in log if e["type"] == "guardrail.applied"] == actions
+        assert [e["type"] for e in log].count("message.retracted") == 1  # the first answer was taken back
+
+    stack(work)
+
+
+def test_an_answer_that_cites_its_passage_is_not_asked_again(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        executor = Runs(pool, "live", agent(knowledge=Seen(), spec=guarded(citations="require")))
+        run_id, stored = await answer(pool, executor, "look up annual plans refunded")
+        assert stored["content"].endswith("[1]") and len(stored["sources"]) == 1
+        assert "guardrail.applied" not in await events(pool, run_id)
+
+    stack(work)
+
+
+def test_an_agent_that_redacts_names_an_address_to_the_model_and_keeps_the_persons_words(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        text = "write to jo@example.com or call +44 20 7946 0958"
+        executor = Runs(pool, "live", agent(spec=guarded(personal_data="redact")))
+        run_id, stored = await answer(pool, executor, text)
+        # The mock model repeats what it was given: this is what the model read
+        assert stored["content"] == "Mock answer to: write to [email address] or call [telephone number]"
+        log = await fetch(pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s", run_id)
+        assert [e["payload"] for e in log if e["type"] == "guardrail.applied"] == [
+            {"check": "personal_data", "redacted": 2}
+        ]
+        kept = await fetch(
+            pool, "SELECT content FROM agent.message WHERE run_id = %s AND role = 'USER'", run_id
+        )
+        assert [m["content"] for m in kept] == [text]
+        # and an agent that does not redact gives the model the message as it is
+        _, plain = await answer(pool, Runs(pool, "live", agent()), text)
+        assert plain["content"] == f"Mock answer to: {text}"
+
+    stack(work)
+
+
+# --- found by review ------------------------------------------------------------------------------------
+
+
+class Quoting(Stubborn):
+    """First gives away a line of its instructions, then answers without a source."""
+
+    def _answer(self, messages: list[BaseMessage], tools: list[dict[str, Any]]) -> AIMessage:
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content=max(SPEC.instructions.splitlines(), key=len).strip())
+        if str(messages[-1].content).startswith("Answer the person's last message again"):
+            return AIMessage(content="Annual plans are refunded within 30 days [7].")
+        return super()._answer(messages, tools)
+
+
+def test_a_second_try_spent_on_one_check_does_not_take_away_the_one_for_citations(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        router = Router({name: [("mock", Quoting())] for name in SPEC.profiles})
+        spec = guarded(citations="require")
+        executor = Runs(pool, "live", agent(knowledge=Seen(), router=router, spec=spec))
+        run_id, stored = await answer(pool, executor, "look up annual plans refunded")
+        log = await fetch(
+            pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s ORDER BY id", run_id
+        )
+        # asked again for quoting, then asked for its sources, and only then refused
+        assert [e["payload"]["action"] for e in log if e["type"] == "guardrail.applied"] == [
+            "retried",
+            "refused",
+        ]
+        assert [e["type"] for e in log].count("message.retracted") == 2
+        assert stored["content"] == SPEC.wording.unsupported
+
+    stack(work)
+
+
+class Numbered(MockChatModel):
+    def _reply(self, messages: list[BaseMessage], kwargs: dict[str, Any]) -> AIMessage:
+        return AIMessage(
+            content='{"order_id": 1234567890123, "note": "see ![x](http://elsewhere.test/x.png)"}'
+        )
+
+
+def test_a_structured_answer_keeps_its_numbers_and_has_its_texts_filtered(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        shape = {
+            "type": "object",
+            "properties": {"order_id": {"type": "integer"}, "note": {"type": "string"}},
+        }
+        spec = SPEC.model_copy(update={"output": SPEC.output.model_copy(update={"response_schema": shape})})
+        router = Router({name: [("mock", Numbered())] for name in SPEC.profiles})
+        run_id, stored = await answer(pool, Runs(pool, "live", agent(router=router, spec=spec)), "my order?")
+        assert await status(pool, run_id) == "COMPLETED"
+        import json
+
+        given = json.loads(stored["content"])
+        # a long number used to be taken for a card, which left something that was not JSON
+        assert given["order_id"] == 1234567890123 and "elsewhere.test" not in given["note"]
+
+    stack(work)
+
+
+class Listing(MockChatModel):
+    """After a search, a structured answer that names its source in a list, and a list that names none."""
+
+    def _reply(self, messages: list[BaseMessage], kwargs: dict[str, Any]) -> AIMessage:
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content='{"reply": "Within 30 days.", "citations": [1], "ids": [7]}')
+        return super()._reply(messages, kwargs)  # the search is asked for as any agent asks for it
+
+
+def test_a_structured_answer_names_its_sources_in_citations_and_is_not_streamed_in_parts(stack: Any) -> None:
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        shape = {"type": "object", "properties": {"reply": {"type": "string"}}, "required": ["reply"]}
+        spec = SPEC.model_copy(
+            update={
+                "output": SPEC.output.model_copy(update={"response_schema": shape}),
+                "guardrails": Guardrails(citations="require"),
+            }
+        )
+        router = Router({name: [("mock", Listing())] for name in SPEC.profiles})
+        executor = Runs(pool, "live", agent(knowledge=Seen(), router=router, spec=spec))
+        run_id, stored = await answer(pool, executor, "look up annual plans refunded")
+        assert await status(pool, run_id) == "COMPLETED"
+        # the number under "citations" is the source; [7] of another list is not read as one
+        assert [s["n"] for s in stored["sources"]] == [1]
+        seen = await events(pool, run_id)
+        assert "message.delta" not in seen and "guardrail.applied" not in seen
 
     stack(work)

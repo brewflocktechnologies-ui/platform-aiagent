@@ -249,9 +249,10 @@ async function costs() {
   ]);
   table(
     $('costs-by-day'),
-    ['Day', 'Model', 'Outcome', 'Calls', 'Input', 'Output', 'Cached', 'Cost'],
+    ['Day', 'Model', 'Outcome', 'Key', 'Calls', 'Input', 'Output', 'Cached', 'Cost'],
     report.by_day ?? [],
-    (r) => [r.day, r.model, r.status, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cost],
+    (r) => [r.day, r.model, r.status, r.own_key ? 'own' : 'platform', r.calls, r.input_tokens, r.output_tokens,
+      r.cache_read_tokens, r.cost],
   );
   table($('costs-by-person'), ['Person', 'Runs', 'Calls', 'Cost'], report.by_person ?? [],
     (r) => [r.user_id, r.runs, r.calls, r.cost]);

@@ -1,9 +1,14 @@
 # Prices in US dollars per million tokens. A change is a new version; every invocation records the version
 # it was priced with. The mock model has a price so that budgets can be exercised without a provider.
-version: "2026-12-19"
+version: "2026-12-22"
 models:
   mock: {input: 1.00, output: 5.00, cache_read: 0.10, cache_write: 1.25}
   # Google's price page (paid tier, standard), read 2026-12-19; equal to the gateway's own price map.
   # Output includes thinking tokens. Gemini has no charge for writing its implicit cache.
   gemini-3.5-flash-lite: {input: 0.30, output: 2.50, cache_read: 0.03, cache_write: 0.30}
   gemini-3.1-flash-lite: {input: 0.25, output: 1.50, cache_read: 0.025, cache_write: 0.25}
+  # Anthropic's price page (platform.claude.com/docs/en/about-claude/pricing), read 2026-12-22. Cache write
+  # is the five-minute price. Haiku 5.5 costs five times this for a prompt over 100,000 tokens: no agent
+  # may be given that much (the ceiling of max_context_tokens is 64,000), so that price is not here.
+  claude-sonnet-5-5: {input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50}
+  claude-haiku-5-5: {input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125}

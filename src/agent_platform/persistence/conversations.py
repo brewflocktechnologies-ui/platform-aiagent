@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from agent_platform.persistence.db import Conn, Principal
 
-_COLUMNS = "id, title, status, created_at"
+_COLUMNS = "id, title, status, created_at, agent_id"
 
 
 class Conversation(BaseModel):
@@ -17,13 +17,15 @@ class Conversation(BaseModel):
     title: str | None
     status: str
     created_at: datetime
+    # The tenant's agent that answers it. None: the agent the release ships with
+    agent_id: UUID | None = None
 
 
-async def create(conn: Conn, who: Principal, title: str | None) -> Conversation:
+async def create(conn: Conn, who: Principal, title: str | None, agent_id: UUID | None = None) -> Conversation:
     cur = await conn.execute(
-        f"INSERT INTO agent.conversation (tenant_id, user_id, title, updated_by) VALUES (%s, %s, %s, %s) "  # noqa: S608
-        f"RETURNING {_COLUMNS}",
-        (who.tenant_id, who.user_id, title, str(who.user_id)),
+        "INSERT INTO agent.conversation (tenant_id, user_id, title, agent_id, updated_by) "  # noqa: S608
+        f"VALUES (%s, %s, %s, %s, %s) RETURNING {_COLUMNS}",
+        (who.tenant_id, who.user_id, title, agent_id, str(who.user_id)),
     )
     row = await cur.fetchone()
     assert row is not None  # noqa: S101  INSERT ... RETURNING always answers the row

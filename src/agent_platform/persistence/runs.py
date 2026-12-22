@@ -61,6 +61,8 @@ class Claim:
     interrupted: bool = False
     # TURN answers a message; CLOSE writes the episode of a conversation that was closed
     kind: str = "TURN"
+    # The version of the tenant's agent that answers (ADR-0020). None: the agent the release ships with
+    agent_version_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,22 @@ async def _drop_work(conn: Conn, tenant_id: UUID, kind: str, ref_id: UUID) -> No
     )
 
 
+async def _answering(conn: Conn, tenant_id: UUID, agent_id: UUID | None) -> dict[str, Any] | None:
+    """The version of a tenant's agent that answers now, with its memory settings. None without an agent:
+    the agent the release ships with answers, and the caller holds its settings."""
+    if agent_id is None:
+        return None
+    row = await _one(
+        conn,
+        "SELECT v.id, v.definition->'memory' AS memory FROM agent.agent_alias l JOIN agent.agent_version v "
+        "ON v.id = l.version_id WHERE l.tenant_id = %s AND l.agent_id = %s AND l.alias = 'production'",
+        (tenant_id, agent_id),
+    )
+    # A conversation is only started with a published agent, and an alias is never removed
+    assert row is not None  # noqa: S101
+    return row
+
+
 # --- starting ---------------------------------------------------------------------------------------------
 
 
@@ -107,7 +125,7 @@ async def start(
     # The lock makes two posts to one conversation take turns; the unique index is the backstop
     owned = await _one(
         conn,
-        "SELECT 1 FROM agent.conversation WHERE tenant_id = %s AND id = %s AND user_id = %s "
+        "SELECT agent_id FROM agent.conversation WHERE tenant_id = %s AND id = %s AND user_id = %s "
         "AND status = 'OPEN' FOR UPDATE",
         (who.tenant_id, conversation_id, who.user_id),
     )
@@ -137,10 +155,13 @@ async def start(
             raise RateLimited
     if counts["executing"] >= tenant_cap:
         raise TooManyRuns
+    # Pinned here: a publication made while this run waits or executes does not change it
+    answering = await _answering(conn, who.tenant_id, owned["agent_id"])
     run = await _one(
         conn,
-        "INSERT INTO agent.run (tenant_id, conversation_id, user_id) VALUES (%s, %s, %s) RETURNING id",
-        (who.tenant_id, conversation_id, who.user_id),
+        "INSERT INTO agent.run (tenant_id, conversation_id, user_id, agent_version_id) "
+        "VALUES (%s, %s, %s, %s) RETURNING id",
+        (who.tenant_id, conversation_id, who.user_id, answering["id"] if answering else None),
     )
     assert run is not None  # noqa: S101
     await conn.execute(
@@ -161,11 +182,14 @@ async def start(
 async def close(
     conn: Conn, who: Principal, conversation_id: UUID, remember: bool
 ) -> tuple[UUID | None] | None:
-    """Closes the caller's own conversation: no further message is taken. With `remember`, and something
-    to remember, queues the run that writes its episode. None: not theirs. (None,): closed, nothing queued."""
+    """Closes the caller's own conversation: no further message is taken. With something to remember, and
+    an agent that remembers, queues the run that writes its episode. `remember` is what the agent the
+    release ships with does; a tenant's own agent says so in its definition.
+    None: not theirs. (None,): closed, nothing queued."""
     owned = await _one(
         conn,
-        "SELECT status FROM agent.conversation WHERE tenant_id = %s AND id = %s AND user_id = %s FOR UPDATE",
+        "SELECT status, agent_id FROM agent.conversation WHERE tenant_id = %s AND id = %s AND user_id = %s "
+        "FOR UPDATE",
         (who.tenant_id, conversation_id, who.user_id),
     )
     if owned is None:
@@ -187,13 +211,16 @@ async def close(
         "WHERE tenant_id = %s AND id = %s",
         (str(who.user_id), who.tenant_id, conversation_id),
     )
+    answering = await _answering(conn, who.tenant_id, owned["agent_id"])
+    if answering is not None:
+        remember = bool((answering["memory"] or {}).get("episodes", False))
     if not remember or counts["messages"] < 2:
         return (None,)
     run = await _one(
         conn,
-        "INSERT INTO agent.run (tenant_id, conversation_id, user_id, kind) VALUES (%s, %s, %s, 'CLOSE') "
-        "RETURNING id",
-        (who.tenant_id, conversation_id, who.user_id),
+        "INSERT INTO agent.run (tenant_id, conversation_id, user_id, kind, agent_version_id) "
+        "VALUES (%s, %s, %s, 'CLOSE', %s) RETURNING id",
+        (who.tenant_id, conversation_id, who.user_id, answering["id"] if answering else None),
     )
     assert run is not None  # noqa: S101
     await _set_work(conn, who.tenant_id, "RECOVER", run["id"])
@@ -204,26 +231,32 @@ async def housekeep(
     conn: Conn, work: Work, idle_hours: float | None, remember: bool, every: float
 ) -> list[UUID]:
     """A due RETENTION row, one per tenant (its ref_id is the tenant): closes conversations nobody wrote in
-    for `idle_hours`, as their owners would, and returns the close runs it queued. The row comes back
+    for as long as their agent says, as their owners would, and returns the close runs it queued.
+    `idle_hours` and `remember` are those of the agent the release ships with. The row comes back
     every `every` seconds while the tenant has an open conversation, and goes when it has none: the next
     message makes it again."""
     queued: list[UUID] = []
-    if idle_hours is not None:
-        cur = await conn.execute(
-            "SELECT c.id, c.user_id FROM agent.conversation c WHERE c.tenant_id = %s AND c.status = 'OPEN' "
-            "AND COALESCE((SELECT max(m.created_at) FROM agent.message m WHERE m.tenant_id = c.tenant_id "
-            "AND m.conversation_id = c.id), c.created_at) < now() - make_interval(secs => %s) "
-            "AND NOT EXISTS (SELECT 1 FROM agent.run r WHERE r.tenant_id = c.tenant_id AND "
-            "r.conversation_id = c.id AND r.status IN ('QUEUED', 'RUNNING', 'WAITING_APPROVAL', 'RESUMING')) "
-            # ponytail: 20 a pass; a tenant with a backlog is worked off over the next passes
-            "ORDER BY c.created_at LIMIT 20 FOR UPDATE OF c SKIP LOCKED",
-            (work.tenant_id, idle_hours * 3600),
-        )
-        for row in await cur.fetchall():
-            owner = Principal(work.tenant_id, row["user_id"], frozenset())
-            closed = await close(conn, owner, row["id"], remember)
-            if closed and closed[0]:
-                queued.append(closed[0])
+    cur = await conn.execute(
+        # How long a conversation may lie idle: its own agent's setting, or the shipped agent's without one
+        "SELECT c.id, c.user_id FROM agent.conversation c "
+        "LEFT JOIN agent.agent_alias l ON l.tenant_id = c.tenant_id AND l.agent_id = c.agent_id "
+        "AND l.alias = 'production' LEFT JOIN agent.agent_version v ON v.id = l.version_id "
+        "WHERE c.tenant_id = %s AND c.status = 'OPEN' "
+        "AND COALESCE((SELECT max(m.created_at) FROM agent.message m WHERE m.tenant_id = c.tenant_id "
+        "AND m.conversation_id = c.id), c.created_at) < now() - make_interval(secs => 3600 * (CASE "
+        "WHEN c.agent_id IS NULL THEN %s::float "
+        "ELSE (v.definition->'memory'->>'idle_close_hours')::float END)) "
+        "AND NOT EXISTS (SELECT 1 FROM agent.run r WHERE r.tenant_id = c.tenant_id AND "
+        "r.conversation_id = c.id AND r.status IN ('QUEUED', 'RUNNING', 'WAITING_APPROVAL', 'RESUMING')) "
+        # ponytail: 20 a pass; a tenant with a backlog is worked off over the next passes
+        "ORDER BY c.created_at LIMIT 20 FOR UPDATE OF c SKIP LOCKED",
+        (work.tenant_id, idle_hours),
+    )
+    for row in await cur.fetchall():
+        owner = Principal(work.tenant_id, row["user_id"], frozenset())
+        closed = await close(conn, owner, row["id"], remember)
+        if closed and closed[0]:
+            queued.append(closed[0])
     open_left = await _one(
         conn,
         "SELECT 1 FROM agent.conversation WHERE tenant_id = %s AND status = 'OPEN' LIMIT 1",
@@ -253,7 +286,7 @@ async def claim(conn: Conn, tenant_id: UUID, run_id: UUID, instance: str, lease:
         "FROM (SELECT id, status AS was FROM agent.run WHERE tenant_id = %s AND id = %s FOR UPDATE) old "
         "WHERE r.id = old.id AND r.status IN ('QUEUED', 'RUNNING', 'RESUMING') "
         "AND (r.owner_instance IS NULL OR r.lease_expires_at < now()) "
-        "RETURNING r.conversation_id, r.user_id, r.epoch, r.counters, r.kind, old.was",
+        "RETURNING r.conversation_id, r.user_id, r.epoch, r.counters, r.kind, r.agent_version_id, old.was",
         (instance, lease, tenant_id, run_id),
     )
     if row is None:
@@ -268,6 +301,7 @@ async def claim(conn: Conn, tenant_id: UUID, run_id: UUID, instance: str, lease:
         recoveries=int(row["counters"].get("recoveries", 0)),
         interrupted=row["was"] == "RUNNING",
         kind=row["kind"],
+        agent_version_id=row["agent_version_id"],
     )
 
 
@@ -521,7 +555,7 @@ def _decider(who: Principal) -> dict[str, Any]:
 async def pending_approvals(conn: Conn, who: Principal) -> list[Approval]:
     cur = await conn.execute(
         f"SELECT {_APPROVAL} FROM agent.approval WHERE tenant_id = %(tenant)s AND status = 'PENDING' "  # noqa: S608
-        f"AND expires_at > now() AND {_MINE} ORDER BY created_at",
+        f"AND expires_at > now() AND {_MINE} ORDER BY created_at LIMIT 500",
         _decider(who),
     )
     return [Approval.model_validate(row) for row in await cur.fetchall()]

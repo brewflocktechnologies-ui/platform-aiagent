@@ -48,10 +48,19 @@ class Event(BaseModel):
     created_at: datetime
 
 
-async def recent(conn: Conn, tenant_id: UUID, limit: int = 100) -> list[Event]:
+async def recent(
+    conn: Conn,
+    tenant_id: UUID,
+    limit: int = 100,
+    before: datetime | None = None,
+    before_id: UUID | None = None,
+) -> list[Event]:
     cur = await conn.execute(
         "SELECT id, actor_user_id, action, resource_type, resource_id, details, created_at "
-        "FROM agent.audit_event WHERE tenant_id = %s ORDER BY created_at DESC, id LIMIT %s",
-        (tenant_id, limit),
+        "FROM agent.audit_event WHERE tenant_id = %s "
+        "AND (%s::timestamptz IS NULL OR (created_at, id) < "
+        "(%s, coalesce(%s::uuid, '00000000-0000-0000-0000-000000000000'))) "
+        "ORDER BY created_at DESC, id DESC LIMIT %s",
+        (tenant_id, before, before, before_id, limit),
     )
     return [Event.model_validate(row) for row in await cur.fetchall()]
