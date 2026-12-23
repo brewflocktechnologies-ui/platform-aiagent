@@ -141,7 +141,7 @@ Known limits of this slice:
 |---|---|---|
 | RAGFlow v1.1.0 as a private appliance: the vendor's Compose files unchanged, our override (no host port, own passwords, memory limits) | `knowledge/ragflow/` | Runs: six containers, 2.5 GiB measured. With everything else of this service and the platform: 6.0 GiB |
 | Setup without its web pages: account, API key, our model gateway as its embedding provider | `knowledge/ragflow/bootstrap.py`, `tasks.py knowledge-up` | Works, and is safe to run again. Closes the open check of ADR-0008 |
-| Embedding model through the gateway (`gemini-embedding-001`) | `gateway/config.yaml` | RAGFlow holds the gateway key, never a provider key |
+| Embedding model through the gateway (`voyage-4`) | `gateway/config.yaml` | RAGFlow holds the gateway key, never a provider key |
 | Knowledge port, RAGFlow adapter, in-memory stand-in for tests | `knowledge/` | 12 unit tests |
 | Tenant to dataset map, one dataset per tenant and audience; a dataset can belong to one tenant only | `agent.knowledge_source` (`platform-db` V64), `persistence/knowledge.py` | Row-level security; unique on the dataset |
 | Ingestion command | `agent_platform/ingest.py`, `tasks.py knowledge-ingest` | Used by the live checks |

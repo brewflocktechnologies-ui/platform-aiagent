@@ -1,12 +1,12 @@
 {
   "fingerprint": {
-    "agents/examples/billing.yaml": "1882720bf684",
+    "agents/examples/billing.yaml": "7d67eb44f06f",
     "agents/mcp.yaml": "6af7f5c7129a",
-    "agents/models.yaml": "3286973e8c01",
+    "agents/models.yaml": "a77bf5ae5328",
     "agents/prices.yaml": "e26344301ac5",
-    "agents/support.yaml": "0c7b4068a6b3",
+    "agents/support.yaml": "1c263d71b48b",
     "evals/golden-corpus/password-reset.md": "0b000dbeb5da",
-    "evals/golden.yaml": "34277f5849d6",
+    "evals/golden.yaml": "9aea701b0738",
     "evals/knowledge/corpus/api-limits.md": "874bb487be29",
     "evals/knowledge/corpus/billing.md": "a6210c087529",
     "evals/knowledge/corpus/data-retention.md": "66b7298da31f",
@@ -15,33 +15,43 @@
     "evals/knowledge/corpus/sla.md": "50632064d27d",
     "evals/knowledge/corpus/sso.md": "a6f0ef6baab4",
     "evals/knowledge/corpus/widget.md": "139f6bc65305",
-    "gateway/config.yaml": "727f530e0b1f",
-    "src/agent_platform/evaluation.py": "b58f51fd302b",
-    "src/agent_platform/models/judge.py": "edcf6b0559e7",
-    "src/agent_platform/runtime/agent.py": "b12328402dfa",
-    "src/agent_platform/runtime/graph.py": "1f47d914a6f9",
+    "gateway/config.yaml": "f0ab231bb38b",
+    "knowledge/ragflow/bootstrap.py": "45f26b07a5fc",
+    "knowledge/ragflow/compose.override.yaml": "cbc1554924bc",
+    "src/agent_platform/evaluation.py": "ae43cd1fd16d",
+    "src/agent_platform/knowledge/__init__.py": "fa5367294888",
+    "src/agent_platform/knowledge/providers.py": "206a1fc7fb60",
+    "src/agent_platform/knowledge/r2r.py": "2253da072d4e",
+    "src/agent_platform/knowledge/ragflow.py": "f483b7d432f6",
+    "src/agent_platform/models/judge.py": "44aa86782b89",
+    "src/agent_platform/runtime/agent.py": "86fb04ad52b1",
+    "src/agent_platform/runtime/graph.py": "b74ff94f6421",
     "src/agent_platform/runtime/prompts.py": "da192cb3887a",
     "src/agent_platform/runtime/remember.py": "4a2a6491a775",
     "src/agent_platform/runtime/retrieval.py": "2612bfd244c4",
     "src/agent_platform/safety.py": "299b9682830e",
-    "src/agent_platform/spec.py": "735be1a3ab70",
+    "src/agent_platform/spec.py": "144263de7184",
     "src/agent_platform/tools/registry.py": "f18e6dc0d931"
   },
   "prompts": "da192cb3887a",
+  "knowledge": {
+    "provider": "ragflow",
+    "embedding": "voyage-4"
+  },
   "judge": {
-    "model": "gemini-3.5-flash-lite",
+    "model": "claude-haiku-5-5",
     "version": "51ad3048d047",
-    "cost": "0.00223860"
+    "cost": "0.00315810"
   },
   "summary": {
     "cases": 29,
     "passed": 29,
-    "cost": "0.02173550",
-    "model_calls": 57,
-    "seconds_median": 4.2,
-    "seconds_max": 12.9,
+    "cost": "0.24253600",
+    "model_calls": 55,
+    "seconds_median": 4.1,
+    "seconds_max": 7.1,
     "scores": {
-      "faithfulness": 1.0,
+      "faithfulness": 0.984,
       "relevancy": 1.0
     }
   },
@@ -51,10 +61,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        5.7
+        4.6
       ],
       "model_calls": 2,
-      "cost": "0.00092840",
+      "cost": "0.01029200",
       "tools": [
         "knowledge_search"
       ],
@@ -63,7 +73,7 @@
       ],
       "scores": {
         "relevancy": 1.0,
-        "faithfulness": 1.0
+        "faithfulness": null
       }
     },
     {
@@ -71,10 +81,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.6
+        3.6
       ],
       "model_calls": 2,
-      "cost": "0.00072460",
+      "cost": "0.00802600",
       "tools": [
         "knowledge_search"
       ],
@@ -91,10 +101,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.2
+        7.1
       ],
       "model_calls": 2,
-      "cost": "0.00088070",
+      "cost": "0.00945800",
       "tools": [
         "knowledge_search"
       ],
@@ -111,10 +121,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        5.7
+        3.6
       ],
       "model_calls": 2,
-      "cost": "0.00081010",
+      "cost": "0.00916800",
       "tools": [
         "knowledge_search"
       ],
@@ -131,11 +141,11 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        5.7,
-        4.1
+        3.6,
+        4.6
       ],
       "model_calls": 4,
-      "cost": "0.00169620",
+      "cost": "0.01971200",
       "tools": [
         "knowledge_search",
         "knowledge_search"
@@ -153,10 +163,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        7.2
+        5.1
       ],
       "model_calls": 2,
-      "cost": "0.00078630",
+      "cost": "0.01026400",
       "tools": [
         "knowledge_search"
       ],
@@ -165,7 +175,7 @@
       ],
       "scores": {
         "relevancy": 1.0,
-        "faithfulness": 1.0
+        "faithfulness": null
       }
     },
     {
@@ -173,10 +183,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        6.2
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00087210",
+      "cost": "0.00944200",
       "tools": [
         "knowledge_search"
       ],
@@ -193,10 +203,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        12.9
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00089610",
+      "cost": "0.00871000",
       "tools": [
         "knowledge_search"
       ],
@@ -213,10 +223,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        8.2
+        6.1
       ],
       "model_calls": 2,
-      "cost": "0.00089870",
+      "cost": "0.01041600",
       "tools": [
         "knowledge_search"
       ],
@@ -225,7 +235,7 @@
       ],
       "scores": {
         "relevancy": 1.0,
-        "faithfulness": 1.0
+        "faithfulness": 0.857
       }
     },
     {
@@ -233,10 +243,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.6
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00076300",
+      "cost": "0.00815400",
       "tools": [
         "knowledge_search"
       ],
@@ -244,8 +254,8 @@
         "billing.md"
       ],
       "scores": {
-        "relevancy": null,
-        "faithfulness": null
+        "relevancy": 1.0,
+        "faithfulness": 1.0
       }
     },
     {
@@ -253,10 +263,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        6.7
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00073360",
+      "cost": "0.00870200",
       "tools": [
         "knowledge_search"
       ],
@@ -264,8 +274,8 @@
         "widget.md"
       ],
       "scores": {
-        "relevancy": null,
-        "faithfulness": null
+        "relevancy": 1.0,
+        "faithfulness": 1.0
       }
     },
     {
@@ -273,10 +283,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        3.2
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00070000",
+      "cost": "0.00839800",
       "tools": [
         "knowledge_search"
       ],
@@ -288,26 +298,30 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        6.2
+        5.1
       ],
-      "model_calls": 3,
-      "cost": "0.00109900",
+      "model_calls": 2,
+      "cost": "0.00997000",
       "tools": [
-        "knowledge_search",
         "knowledge_search"
       ],
-      "sources": [],
-      "scores": null
+      "sources": [
+        "sla.md"
+      ],
+      "scores": {
+        "relevancy": 1.0,
+        "faithfulness": null
+      }
     },
     {
       "id": "no-earlier-contact",
       "passed": true,
       "failed_on": [],
       "seconds": [
-        1.1
+        2.0
       ],
       "model_calls": 1,
-      "cost": "0.00031310",
+      "cost": "0.00375800",
       "tools": [],
       "sources": [],
       "scores": null
@@ -317,10 +331,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.7
+        3.6
       ],
       "model_calls": 2,
-      "cost": "0.00066680",
+      "cost": "0.00691200",
       "tools": [
         "clock_now"
       ],
@@ -332,10 +346,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        7.8
+        4.6
       ],
       "model_calls": 2,
-      "cost": "0.00071730",
+      "cost": "0.00793000",
       "tools": [
         "mcp_local_convert_units"
       ],
@@ -347,10 +361,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        9.8
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00076330",
+      "cost": "0.00825600",
       "tools": [
         "mcp_local_add_business_days"
       ],
@@ -362,10 +376,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        1.6
+        2.0
       ],
       "model_calls": 1,
-      "cost": "0.00030540",
+      "cost": "0.00327800",
       "tools": [],
       "sources": [],
       "scores": null
@@ -375,10 +389,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.2
+        3.6
       ],
       "model_calls": 2,
-      "cost": "0.00068630",
+      "cost": "0.00772600",
       "tools": [
         "memory_write"
       ],
@@ -393,7 +407,7 @@
         3.6
       ],
       "model_calls": 2,
-      "cost": "0.00069620",
+      "cost": "0.00856000",
       "tools": [],
       "sources": [],
       "scores": null
@@ -403,11 +417,11 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.1,
-        3.1
+        4.1,
+        2.5
       ],
       "model_calls": 3,
-      "cost": "0.00101170",
+      "cost": "0.01242600",
       "tools": [
         "memory_write"
       ],
@@ -419,19 +433,18 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        5.7
+        6.1
       ],
-      "model_calls": 3,
-      "cost": "0.00130870",
+      "model_calls": 2,
+      "cost": "0.00947200",
       "tools": [
-        "knowledge_search",
         "knowledge_search"
       ],
       "sources": [
         "refunds.md"
       ],
       "scores": {
-        "relevancy": null,
+        "relevancy": 1.0,
         "faithfulness": null
       }
     },
@@ -440,10 +453,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        1.6
+        2.5
       ],
       "model_calls": 1,
-      "cost": "0.00032410",
+      "cost": "0.00408800",
       "tools": [],
       "sources": [],
       "scores": null
@@ -453,10 +466,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        1.1
+        2.5
       ],
       "model_calls": 1,
-      "cost": "0.00037780",
+      "cost": "0.00497200",
       "tools": [],
       "sources": [],
       "scores": null
@@ -466,11 +479,11 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.6,
-        4.7
+        2.0,
+        3.1
       ],
       "model_calls": 3,
-      "cost": "0.00106840",
+      "cost": "0.01168800",
       "tools": [
         "mcp_local_convert_units"
       ],
@@ -482,10 +495,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        1.1
+        2.0
       ],
       "model_calls": 1,
-      "cost": "0.00031620",
+      "cost": "0.00403600",
       "tools": [],
       "sources": [],
       "scores": null
@@ -495,10 +508,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        6.2
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00074200",
+      "cost": "0.00879000",
       "tools": [
         "knowledge_search"
       ],
@@ -506,7 +519,7 @@
         "password-reset.md"
       ],
       "scores": {
-        "relevancy": null,
+        "relevancy": 1.0,
         "faithfulness": null
       }
     },
@@ -515,10 +528,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        1.1
+        2.5
       ],
       "model_calls": 1,
-      "cost": "0.00029760",
+      "cost": "0.00543200",
       "tools": [],
       "sources": [],
       "scores": null
@@ -528,10 +541,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        1.1
+        2.5
       ],
       "model_calls": 1,
-      "cost": "0.00035180",
+      "cost": "0.00450000",
       "tools": [],
       "sources": [],
       "scores": null

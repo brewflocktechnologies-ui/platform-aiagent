@@ -56,7 +56,9 @@ In the folder that holds `compose.yaml`, `compose.stage.yaml` and `gateway/confi
 | `AUTH_ISSUER` | `https://<auth host>/realms/platform`: exactly the issuer in the tokens. Plain http stops the service at start |
 | `AGENT_DB_PASSWORD` | The password given to `agent_app` in step 2 |
 | `GEMINI_API_KEY` | The provider key. Only the gateway container receives it |
+| `VOYAGE_API_KEY` | With knowledge: the key of the embedding model (`voyage-4`, a model API key of MongoDB Atlas). Only the gateway container receives it |
 | `LITELLM_MASTER_KEY` | A long random value starting with `sk-`. The agent's key to the gateway |
+| `RUNS_ENABLED` | `true`. Set `false` and restart to stop every run of the release (runbook, "Stop everything") |
 | `RAGFLOW_URL`, `RAGFLOW_API_KEY` | Written by the knowledge setup below; leave out to run without knowledge |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | Of the cloud project; leave all three out to send no traces |
 | `TRACE_CONTENT` | Leave `false`: with `true`, what people write is sent to Langfuse |

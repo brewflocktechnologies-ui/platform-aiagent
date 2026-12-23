@@ -23,6 +23,16 @@ from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 
+# What a definition may ask of it (models/catalogue.py): it takes every setting, and has no window
+CAPABILITIES: dict[str, bool | int | None] = {
+    "streaming": True,
+    "tools": True,
+    "response_format": True,
+    "temperature": True,
+    "top_p": True,
+    "context_tokens": 1_000_000,
+}
+
 _REMEMBER = re.compile(r"remember that my (.+?) is (.+)", re.IGNORECASE | re.DOTALL)
 _CONVERT = re.compile(r"convert ([\d.]+) (\w+) to (\w+)", re.IGNORECASE)
 _TIME = re.compile(r"\bwhat time\b|\btime is it\b", re.IGNORECASE)

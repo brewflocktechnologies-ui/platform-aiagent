@@ -16,11 +16,11 @@ prohibited:
 # Nobody has been named. The control that asks for owners fails until a person writes them here
 owners: {}
 autonomy: supervised
-provider: gemini
+provider: anthropic
 # Where the key is kept, never the key: the platform's own, held by the model gateway only
-credential: platform:GEMINI_API_KEY
+credential: platform:ANTHROPIC_API_KEY
 rag_provider: ragflow
-embedding: gemini-embedding-001
+embedding: voyage-4
 knowledge: A tenant's own datasets of both audiences (agent.knowledge_source); for certification evals/knowledge/corpus
 tool_scopes:
   clock_now: read

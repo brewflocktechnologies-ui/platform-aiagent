@@ -16,7 +16,7 @@ Version in force: `2026-12-19`. The table above is a copy for reading; the file 
 
 - Output includes the model's thinking tokens.
 - The provider does not charge for writing its implicit cache; the `cache_write` price is there for a provider that does.
-- The embedding model RAGFlow uses (`gemini-embedding-001`) is not priced here and not in the ledger: those calls are made by the appliance, not by the agent. They appear only on the provider's invoice.
+- The embedding model RAGFlow uses (`voyage-4`) is not priced here and not in the ledger: those calls are made by the appliance, not by the agent. They appear only on the provider's invoice.
 
 ## How a cost is computed
 

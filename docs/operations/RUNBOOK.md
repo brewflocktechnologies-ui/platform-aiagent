@@ -58,7 +58,17 @@ Reading the database for diagnosis is done as an administrator through the platf
 | `knowledge_foreign_passage` (error) | RAGFlow returned a passage of a dataset that was not asked for; it was dropped | Should never happen: treat as a tenant-separation incident, keep the log line, look at the appliance |
 | `unhandled_error` (error) | A request failed in a way no rule covers; the person saw a 500 with a request id | Find the line by `request_id`; it is a defect |
 
+## Stop everything
+
+`RUNS_ENABLED=false` in the server's `.env`, then `docker compose up -d agent-api`. New messages are refused with 503
+`RUNS_DISABLED`, no run is claimed or continued, and nothing is lost: runs keep their state and go on when the
+setting is `true` again and the service is restarted. Decisions, closing and cancelling still work meanwhile.
+It stops the whole release; there is no stop for one tenant or one agent yet.
+
 ## A run, and when it is stuck
+
+A run that executes for longer than its agent's `limits.max_run_seconds` (300 by default) ends as FAILED with the
+reason "time limit". The wait for a person's decision does not count.
 
 `QUEUED` → `RUNNING` → `COMPLETED`, `FAILED` or `CANCELLED`; `RUNNING` → `WAITING_APPROVAL` → `RESUMING` → `RUNNING` when a person has to confirm. Every state that needs somebody to act later has a row in `agent.pending_work` with a due time; every instance sweeps those rows once a second.
 

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     agent_max_run_cost: Decimal = Decimal(5)
     # Off only where there is no database behind the API (unit tests)
     run_workers: bool = True
+    # The stop for the whole release: false, no new message is taken and no run is claimed or continued.
+    # What was queued or executing stays as it is recorded and goes on when this is true again
+    runs_enabled: bool = True
     run_lease_seconds: float = 30
     max_active_runs: int = 8
     tenant_run_cap: int = 20

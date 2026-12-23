@@ -35,8 +35,10 @@ required) to pay its provider itself, with its own key. The agent image must sti
 6. **Order of writes.** Giving a key: gateway first, then the row, so a row never names a key the gateway
    lacks. Taking it back: row first, then the gateway, so no run asks for a key being removed; a repeated
    `DELETE` finishes a removal the gateway did not answer (502 `KEY_NOT_KEPT`).
-7. **Off by default** (`MODEL_CREDENTIALS=false`): the routes answer 409 `MODEL_CREDENTIALS_OFF` and no
-   run reads the table.
+7. **Off by default** (`MODEL_CREDENTIALS=false`): the routes answer 409 `MODEL_CREDENTIALS_OFF`. Since
+   2026-12-23 a run still reads the table whenever a gateway is configured: a tenant that recorded a key for a
+   provider is never answered with the platform's key for it, and with the feature off its models of that provider
+   are refused (`OWN_KEY_UNUSABLE`) instead of silently answered (certification control G06-07).
 
 ## Consequences
 

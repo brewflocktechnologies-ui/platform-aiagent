@@ -4,9 +4,14 @@ every attempt is made here, one model at a time, so each can be priced and recor
 A profile is a chain of models. A transient error is retried on the same model, with backoff; then the next
 model of the chain is tried. A model that keeps failing is left alone for a while. Once text has reached the
 person, nothing is retried and no model is switched: the run reports the failure.
+
+A refusal that says when to come back (`retry-after`, or `retryDelay` in the body) is waited out for as long
+as it asks, within PATIENCE; one that asks for more sends the call to the next model and rests this one.
 """
 
 import asyncio
+import random
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -39,8 +44,29 @@ def _ledger(billed: Invocation | None) -> dict[str, Any]:
     return {"usage": usage, "cost": billed.cost, "status": billed.status, "prices": billed.price_version}
 
 
+# The most one model call waits because providers asked it to, all its attempts together: a run slot is
+# held meanwhile, and the refusals measured on 2026-12-22 asked for 27 to 43 seconds
+PATIENCE = 60.0
+# The longest a model is left alone because its provider asked for more than that
+REST = 300.0
+# Every wait is longer by up to this share of itself, so that calls refused together do not return together
+JITTER = 0.25
+# Gemini's refusal, as the gateway passes it on inside its own message: "retryDelay": "27s", "retry in 27.3s"
+_DELAY = re.compile(r"(?:retryDelay\W{1,8}|retry in )(\d{1,6}(?:\.\d{1,9})?)s")
+
+
 class ModelUnavailable(Exception):
     """No model of the profile could answer."""
+
+
+class OwnKeyUnusable(ModelUnavailable):
+    """The tenant gave its own key for the provider of the profile's models and this installation cannot
+    answer with it (tenants' keys are switched off). The platform's key is not used in its place."""
+
+    code = "OWN_KEY_UNUSABLE"
+
+    def __init__(self) -> None:
+        super().__init__("the tenant's own provider key cannot be used here, and no other key is")
 
 
 @dataclass(frozen=True)
@@ -60,6 +86,22 @@ def transient(error: Exception) -> bool:
         or status in (408, 409, 429)
         or (isinstance(status, int) and status >= 500)
     )
+
+
+def asked_wait(error: Exception) -> float | None:
+    """Seconds the provider asks us to stay away, when its refusal says: the header `retry-after` (or
+    `retry-after-ms`) of the response the client keeps on its error, else the delay written in the body.
+    A header that is a date is not read."""
+    headers = getattr(getattr(error, "response", None), "headers", None) or {}
+    for header, unit in (("retry-after-ms", 0.001), ("retry-after", 1.0)):
+        try:
+            seconds = float(headers[header]) * unit
+        except KeyError, TypeError, ValueError:
+            continue
+        if seconds >= 0:  # not a number: neither
+            return seconds
+    found = _DELAY.search(f"{getattr(error, 'body', '')} {error}")
+    return float(found[1]) if found else None
 
 
 def our_fault(error: Exception) -> bool:
@@ -84,6 +126,7 @@ class Router:
         profiles: dict[str, list[tuple[str, BaseChatModel]]],
         *,
         own: Own | None = None,
+        providers: dict[str, str] | None = None,
         retries: int = 2,
         backoff: float = 0.2,
         timeout: float = 60,
@@ -96,12 +139,16 @@ class Router:
         self._failures: dict[str, int] = {}
         self._resting_until: dict[str, float] = {}
         self._own = own
+        # Model -> its provider, known also when tenants' keys are off: a tenant that recorded a key for a
+        # provider is then refused, never answered with the platform's key (G06-07)
+        self._providers = (providers or {}) | (own.providers if own else {})
         self._copies: dict[tuple[UUID, str], BaseChatModel] = {}  # clients only; rebuilt when missing
 
     @property
     def keyed(self) -> bool:
-        """Whether a tenant's own key can answer at all: a run then says which providers it has one for."""
-        return self._own is not None
+        """Whether a run must say which providers its tenant has a key for: whenever a model here is of a
+        provider, also with tenants' keys switched off, so that a recorded key is never passed over."""
+        return bool(self._providers)
 
     def _copy(self, tenant_id: UUID, model: str) -> BaseChatModel:
         assert self._own is not None  # noqa: S101
@@ -131,13 +178,20 @@ class Router:
         (BudgetExceeded, Unpriced) is raised to the caller and no attempt is made. `settings` go to the
         model with the request as they are (temperature, top_p, response_format). `keys`: the run's tenant
         and the providers it gave its own key for. A model of such a provider is asked with the tenant's
-        key and no other; what its key does to a model is not held against the model for other tenants."""
+        key and no other; what its key does to a model is not held against the model for other tenants.
+        Where tenants' keys are off such a model is not asked at all, and OwnKeyUnusable is raised when no
+        other model answered."""
         settings = settings or {}
+        patience, keyless = PATIENCE, False
         attempts: list[Attempt] = []
         size = sum(len(str(m.content)) for m in messages) + len(str(tools))
         for name, model in self._profiles[profile]:
             breaker, own = name, False
-            if keys and self._own and self._own.providers.get(name) in keys[1]:
+            if keys and (provider := self._providers.get(name)) in keys[1]:
+                if self._own is None:
+                    log.error("own_key_unusable", model=name, provider=provider)
+                    keyless = True
+                    continue
                 model, breaker, own = self._copy(keys[0], name), f"{keys[0]}/{name}", True
             if self._resting_until.get(breaker, 0) > time.monotonic():
                 continue
@@ -177,10 +231,21 @@ class Router:
                         raise ModelUnavailable("failed after output was shown") from error
                     if not transient(error) or retry == self._retries:
                         break  # the next model of the chain
-                    # A rate limit does not clear in a fraction of a second: ten times the usual wait
-                    # (2 s, then 4 s, with the defaults), and never more than ten seconds
-                    slow = 10 if getattr(error, "status_code", None) == 429 else 1
-                    await asyncio.sleep(min(self._backoff * slow * 2**retry, 10))
+                    if (wait := asked_wait(error)) is None:
+                        # A rate limit does not clear in a fraction of a second: ten times the usual wait
+                        # (2 s, then 4 s, with the defaults), and never more than ten seconds
+                        slow = 10 if getattr(error, "status_code", None) == 429 else 1
+                        wait = min(self._backoff * slow * 2**retry, 10)
+                    elif wait > patience:
+                        # Sooner is refused again and later holds the run: the next model, and this one
+                        # is left alone for as long as it asked
+                        until = time.monotonic() + min(wait, REST)
+                        self._resting_until[breaker] = max(self._resting_until.get(breaker, 0), until)
+                        log.warning("model_wait_too_long", model=name, asked=wait)
+                        break
+                    else:
+                        patience -= wait
+                    await asyncio.sleep(wait * (1 + JITTER * random.random()))  # noqa: S311
                     continue
                 self._failures[breaker] = 0
                 spent = int((time.monotonic() - started) * 1000)
@@ -196,4 +261,6 @@ class Router:
                     content=whole.content, tool_calls=whole.tool_calls, usage_metadata=whole.usage_metadata
                 )
                 return message, attempts
+        if keyless:
+            raise OwnKeyUnusable
         raise ModelUnavailable(f"no model of profile {profile} answered")

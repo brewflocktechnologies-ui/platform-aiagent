@@ -137,8 +137,12 @@ WATCHED = (
     "agents/models.yaml",
     "agents/prices.yaml",
     "agents/mcp.yaml",
-    # Which model of a provider stands behind each name
+    # Which model of a provider stands behind each name, the embedding model included
     "gateway/config.yaml",
+    # What finds the passages an answer is made from: the adapters and the appliance's set-up
+    "src/agent_platform/knowledge/*.py",
+    "knowledge/ragflow/bootstrap.py",
+    "knowledge/ragflow/compose.override.yaml",
     # What is taken out of an answer, and what an agent is when its definition says nothing
     "src/agent_platform/safety.py",
     "src/agent_platform/spec.py",

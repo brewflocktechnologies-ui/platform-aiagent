@@ -74,7 +74,11 @@ class Runs:
         idle_hours: float | None = None,
         remember: bool = False,
         housekeeping: float = 3600,
+        enabled: bool = True,
     ) -> None:
+        # False (settings.runs_enabled): this instance claims no run. Runs stay queued, or as their last
+        # executor left them, with their work rows; the other kinds of work are still done
+        self._enabled = enabled
         self._idle_hours, self._remember, self._housekeeping = idle_hours, remember, housekeeping
         self._pool, self._instance, self._body = pool, instance, body
         self._lease, self._heartbeat, self._max_recoveries = lease, heartbeat, max_recoveries
@@ -104,6 +108,8 @@ class Runs:
             return False
 
     async def _kick(self, tenant_id: UUID, run_id: UUID) -> bool:
+        if not self._enabled:
+            return False
         if self._waiting or self._full():
             self._waiting = True
             self._wake.set()
@@ -124,7 +130,7 @@ class Runs:
     async def sweep_once(self) -> int:
         """Claim due work and do it. Several instances may sweep at once."""
         done = 0
-        due = await runs.due_work(self._pool, 20, not self._full())
+        due = await runs.due_work(self._pool, 20, self._enabled and not self._full())
         for work in due:
             try:
                 done += await self._do(work)
@@ -139,7 +145,7 @@ class Runs:
     async def _do(self, work: runs.Work) -> int:
         if work.kind != "RECOVER":
             return await self._other(work)
-        if self._full():
+        if self._full() or not self._enabled:
             return 0
         self._taking += 1
         try:

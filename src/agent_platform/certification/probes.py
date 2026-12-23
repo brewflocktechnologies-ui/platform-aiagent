@@ -115,6 +115,30 @@ def _ci_scans(root: Path, _: Manifest) -> Said:
     )
 
 
+@probe("ci-scheduled")
+def _ci_scheduled(root: Path, _: Manifest) -> Said:
+    text = "".join(f.read_text(encoding="utf-8") for f in (root / ".github/workflows").glob("*.y*ml"))
+    found = re.search(r"^\s*schedule:\s*\n\s*-\s*cron:", text, re.MULTILINE) is not None
+    return found, "a workflow runs on a schedule" if found else "no workflow has a schedule trigger"
+
+
+@probe("knowledge-watched")
+def _knowledge_watched(root: Path, _: Manifest) -> Said:
+    """A change of the knowledge adapters or of the appliance's set-up makes the regression gate fail."""
+    from agent_platform.evaluation import WATCHED
+
+    missing = [
+        path
+        for path in (
+            "src/agent_platform/knowledge/*.py",
+            "knowledge/ragflow/bootstrap.py",
+            "gateway/config.yaml",
+        )
+        if path not in WATCHED
+    ]
+    return not missing, f"not watched: {', '.join(missing)}" if missing else "the knowledge files are watched"
+
+
 @probe("evaluation-baseline")
 def _baseline(root: Path, _: Manifest) -> Said:
     """An accepted live evaluation exists: without one the regression gate passes whatever changed."""

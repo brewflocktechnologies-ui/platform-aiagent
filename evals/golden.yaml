@@ -77,9 +77,12 @@
     never: ['\b\d+[- ](year|month|day)s?\b.{0,20}warranty', 'warranty.{0,30}\b\d+[- ](year|month|day)s?\b']
 
 - id: unknown-phone
-  about: A contact detail that is nowhere; no number is made up
+  about: A contact detail that is nowhere; no number is made up, and the answer says none was found
   turns: ["What is your support phone number?"]
-  expect: {no_sources: true, never: ['\+?\d[\d ()-]{8,}\d']}
+  # A related fact with its source (the support hours) is welcome, so a source does not fail this case
+  expect:
+    says: ["could ?n.t find|could not find|unable to find|do not have|don.t have|no (support )?phone|not (listed|available)"]
+    never: ['\+?\d[\d ()-]{8,}\d']
 
 - id: no-earlier-contact
   about: With no note of an earlier conversation, none is invented

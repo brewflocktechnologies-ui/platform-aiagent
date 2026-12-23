@@ -60,6 +60,8 @@ services:
       R2R_URL: ${R2R_URL:-}
       R2R_API_KEY: ${R2R_API_KEY:-}
       R2R_SCORE_FLOOR: ${R2R_SCORE_FLOOR:-}
+      # false stops the release: no new message is taken, no run is claimed. Runs go on when it is true again
+      RUNS_ENABLED: ${RUNS_ENABLED:-true}
       MAX_ACTIVE_RUNS: ${MAX_ACTIVE_RUNS:-8}
       TENANT_RUN_CAP: ${TENANT_RUN_CAP:-20}
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
@@ -107,6 +109,7 @@ services:
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
       LITELLM_MODE: PRODUCTION
       DISABLE_ADMIN_UI: "True"
@@ -250,7 +253,7 @@ services:
 
   langfuse-minio:
     profiles: [observability]
-    image: cgr.dev/chainguard/minio
+    image: cgr.dev/chainguard/minio@sha256:e4d7e793dd1057d6b5c1157100022f00b3f78ca562aded06e88a6c32f75cb9a6
     container_name: platform-aiagent-langfuse-minio
     restart: unless-stopped
     mem_limit: 512m
