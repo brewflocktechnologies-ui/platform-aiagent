@@ -1409,10 +1409,9 @@ def eval_gate() -> None:
 
     baseline = ROOT / BASELINE
     if not baseline.exists():
-        # ponytail: passes until the first baseline is accepted, so that adding the gate breaks no build.
-        # From then on a stale baseline fails
-        print(f"eval-gate: no {BASELINE} yet. Run `eval-live --judge`, read it, then `eval-accept`")
-        return
+        # A baseline was accepted on 2026-12-22, so its absence is a change like any other: a pull request
+        # that removes the file would otherwise pass with any prompt or model (found by review)
+        sys.exit(f"eval-gate: no {BASELINE}. Run `eval-live --judge`, read it, then `eval-accept`")
     record = json.loads(baseline.read_text(encoding="utf-8"))
     failed = [case["id"] for case in record["cases"] if not case["passed"]]
     if failed:

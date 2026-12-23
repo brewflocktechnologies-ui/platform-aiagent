@@ -934,6 +934,9 @@ class Catalogue(BaseModel):
     # The JSON Schema of a definition: what a form for one is built from, and what `definition` and
     # `draft` are in every other route, where they are described only as an object
     definition_schema: dict[str, Any]
+    # Model -> what it is known to do (true, false, or null for never tried). A definition is refused
+    # when a model of its profiles is not `true` for what it asks, so a form can say so before it is sent
+    capabilities: dict[str, dict[str, bool | int | None]]
 
 
 @api.get("/admin/catalogue")
@@ -948,6 +951,11 @@ async def read_catalogue(request: Request, who: Annotated[Caller, Depends(caller
         ceilings={name: str(most) for name, most in validate.ceilings(offer).items()},
         approvals=list(validate.STRICTNESS),
         definition_schema=Definition.model_json_schema(),
+        capabilities={
+            model: dict(known)
+            for model, known in sorted(offer.capabilities.items())
+            if any(model in models for models in offer.profiles.values())
+        },
     )
 
 

@@ -69,10 +69,10 @@ def test_g02_17_every_model_of_every_profile_declares_what_it_is_known_to_do() -
                 "context_tokens",
             }, (name, model)
     assert known["gemini-3.5-flash-lite"]["tools"] is True
-    # `unknown` is not a yes, and neither is a number where a yes belongs
-    assert known["gemini-3.5-flash-lite"]["temperature"] is None
+    # measured through the gateway on 2026-12-23 (test report)
+    assert known["gemini-3.5-flash-lite"]["temperature"] is True
     assert known["claude-sonnet-5-5"]["temperature"] is False  # the vendor refuses it
-    # measured on 2026-12-23 (model-check); an unknown stays None, as Gemini's sampling above
+    # measured on 2026-12-23 (model-check); an unknown stays None, as the shape of gemini-3.1 below
     assert (
         known["claude-sonnet-5-5"]["tools"] is True and known["claude-sonnet-5-5"]["context_tokens"] == 12000
     )

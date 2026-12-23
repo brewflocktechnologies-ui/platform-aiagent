@@ -7,7 +7,19 @@ import re
 from urllib.parse import urlsplit
 
 REMOVED = "[removed]"
-_URL = r"https?://[^\s)\]>\"']+"
+# An address however it is written: any case of the scheme, none at all (`//host/x`, which a browser
+# completes), or only `www.` (which a renderer makes a link of). Found by review: `HTTPS://` passed
+_REST = r"[^\s)\]>\"']"
+_URL = (
+    rf"(?:(?i:https?://){_REST}+"
+    rf"|(?<![\w:/])//[\w-]+(?:\.[\w-]+)+{_REST}*"
+    rf"|(?<![\w@./-])(?i:www\.)[\w-]+\.{_REST}+)"
+)
+# A tag of a page, which a renderer that passes HTML through would obey. The address inside one goes as
+# any address does; the tag goes too
+_TAGS = r"(?i)<\s*/?\s*(?:img|a|iframe|script|link|object|embed|video|audio|source|form|svg|style|meta|base)"
+_TAG = re.compile(_TAGS + r"(?:\s[^>]{0,2000})?/?>")
+_TAG_OPEN = re.compile(_TAGS + r"(?![\w-])")
 _IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _LINK = re.compile(rf"\[([^\]]*)\]\(\s*({_URL}|[^)]*)\s*\)")
 _BARE = re.compile(_URL)
@@ -109,10 +121,42 @@ def _allowed(url: str, hosts: frozenset[str]) -> bool:
 
 def sanitise(text: str, link_hosts: frozenset[str] = frozenset()) -> str:
     """Images go; a link keeps its words and loses its address unless the host is allowed; secrets go."""
+    text = _TAG.sub("", text)
     text = _IMAGE.sub(lambda m: m.group(1), text)
     text = _LINK.sub(lambda m: m.group(0) if _allowed(m.group(2), link_hosts) else m.group(1), text)
     text = _BARE.sub(lambda m: m.group(0) if _allowed(m.group(0), link_hosts) else REMOVED, text)
     return SECRETS.sub(REMOVED, text)
+
+
+class LeakGuard:
+    """Keeps lines that must not be recited out of text that is shown as it arrives. The answer check
+    finds such a line only when the answer is whole, and by then it was shown and stored (found by
+    review). Here the end of the text is held back for as long as it may still become one of the lines;
+    once one is whole, nothing more is shown."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self._lines, self._held, self.leaked = [line for line in lines if line], "", False
+
+    def feed(self, text: str) -> str:
+        if self.leaked:
+            return ""
+        self._held += text
+        if any(line in self._held for line in self._lines):
+            self.leaked, self._held = True, ""
+            return ""
+        # The longest end of what is held that is the start of a line: only that much waits
+        keep = 0
+        for line in self._lines:
+            for size in range(min(len(line) - 1, len(self._held)), keep, -1):
+                if self._held.endswith(line[:size]):
+                    keep = size
+                    break
+        ready, self._held = self._held[: len(self._held) - keep], self._held[len(self._held) - keep :]
+        return ready
+
+    def flush(self) -> str:
+        ready, self._held = ("" if self.leaked else self._held), ""
+        return ready
 
 
 class StreamFilter:
@@ -146,6 +190,14 @@ class StreamFilter:
                 cut = max(cut, opened + whole.end())
             else:
                 cut = opened - 1 if opened and buffer[opened - 1] == "!" else opened
+        # a tag that is not closed yet: all of it or none, as for a bracket
+        for tag in _TAG_OPEN.finditer(buffer):
+            closed = buffer.find(">", tag.end())
+            if closed == -1:
+                cut = min(cut, tag.start())
+                break
+            if tag.start() < cut:
+                cut = max(cut, closed + 1)
         # a tail that may still grow into a secret (digits so far, a label without its value): back to the
         # start of its first word, and look again from there
         while tail := _OPEN_TAIL.search(buffer, 0, cut):

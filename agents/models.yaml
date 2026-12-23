@@ -25,15 +25,15 @@ capabilities:
     streaming: true          # model-check: a streamed call reports its usage; e2e: several message.delta
     tools: true              # smoke, e2e: answered through clock_now and knowledge_search
     response_format: true    # an agent with an answer shape answered valid JSON at the first attempt
-    temperature: unknown     # test report: "not run, not verified: temperature on a real model"
-    top_p: unknown           # never sent to a real model
+    temperature: true        # 2026-12-23: a call with temperature 0.1 through the gateway answered 200
+    top_p: true              # 2026-12-23: a call with top_p 0.9 through the gateway answered 200
     context_tokens: 12000    # the budget of the live runs; a context that reaches it was never sent
   gemini-3.1-flash-lite:
     streaming: true          # model-check, as above
     tools: true              # the economy profile answered "what time is it" through the tool (Phase 3)
     response_format: unknown # the shaped agent was answered by gemini-3.5-flash-lite
-    temperature: unknown
-    top_p: unknown
+    temperature: true        # 2026-12-23: a call with temperature 0.1 through the gateway answered 200
+    top_p: true              # 2026-12-23: a call with top_p 0.9 through the gateway answered 200
     context_tokens: 12000    # as above
   # Claude, measured on 2026-12-23 with the platform's key (uv run tasks.py model-check, eval-live)
   claude-sonnet-5-5:

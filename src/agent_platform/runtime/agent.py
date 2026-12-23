@@ -94,8 +94,8 @@ class Agent:
         limits = self._budgets | {"RUN": spec.limits.max_run_cost}
         meter = Meter(segment.write, mine, "close", 0, self._prices, limits)
 
-        async def unseen(_text: str) -> None:
-            return None
+        async def unseen(_text: str) -> bool:
+            return False  # shown to nobody: a break mid-way can be tried again
 
         try:
             # ponytail: the limit of one attempt. A close run starts again after a crash and keeps no

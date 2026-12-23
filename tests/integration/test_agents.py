@@ -374,6 +374,10 @@ def test_an_agent_may_ask_for_more_agreement_about_a_tool_never_for_less(call: C
     [
         ({"output": {"response_schema": {"type": "string"}}}, "output.response_schema"),
         ({"output": {"response_schema": {"type": "object", "properties": 7}}}, "output.response_schema"),
+        (
+            {"output": {"response_schema": {"type": "object", "properties": {"a": {"pattern": "^(a+)+$"}}}}},
+            "output.response_schema",
+        ),
         ({"sampling": {"temperature": 9}}, "sampling.temperature"),
         ({"sampling": {"top_p": 0}}, "sampling.top_p"),
         ({"wording": {"budget": ""}}, "wording.budget"),
@@ -393,6 +397,23 @@ def test_an_agent_refuses_in_its_own_words(call: Callable[..., Any]) -> None:
     make(call, "terse", limits=limits, wording={"too_long": "Kurz, bitte."})
     conversation = ask(call, "this message is longer than ten characters", agent="terse")
     assert answer(call, conversation) == "Kurz, bitte."
+    # Found by review: such a run read as any answered one. Its reason now says what stopped it
+    stopped = call("GET", "/admin/runs?agent=terse&limit=1", "olga", A).json()[0]
+    assert (stopped["status"], stopped["reason"]) == ("COMPLETED", "message too long")
+
+
+def test_an_agent_that_promised_a_shape_fails_where_it_has_only_a_sentence(call: Callable[..., Any]) -> None:
+    """Found by review: stopped by a limit, it ended COMPLETED with words where JSON was promised."""
+    limits = SHIPPED["limits"] | {"max_input_chars": 10}
+    make(call, "curt", tools=[], limits=limits, output={"response_schema": TICKET})
+    ask(call, "this message is longer than ten characters", agent="curt")
+
+    def ended() -> dict[str, Any] | None:
+        listed = call("GET", "/admin/runs?agent=curt&limit=1", "olga", A).json()
+        return listed[0] if listed and listed[0]["status"] in ("FAILED", "COMPLETED") else None
+
+    run = until(ended, "the run to end")
+    assert (run["status"], run["reason"]) == ("FAILED", "message too long")
 
 
 def test_the_catalogue_names_what_a_definition_may_use(call: Callable[..., Any]) -> None:
@@ -404,6 +425,10 @@ def test_the_catalogue_names_what_a_definition_may_use(call: Callable[..., Any])
     assert tools["knowledge_search"]["arguments"]["properties"]["query"]["type"] == "string"
     assert {SHIPPED["profile"], SHIPPED["triage_profile"]} <= {p["name"] for p in shown["profiles"]}
     assert shown["ceilings"]["max_model_calls"] == "20" and shown["approvals"][0] == "NONE"
+    # What each model of a profile is known to do, so that a form can say what will be refused
+    behind = {model for profile in shown["profiles"] for model in profile["models"]}
+    assert set(shown["capabilities"]) == behind
+    assert all("temperature" in known for known in shown["capabilities"].values())
 
 
 def test_every_list_is_read_page_by_page_the_same_way(call: Callable[..., Any]) -> None:

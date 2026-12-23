@@ -215,7 +215,9 @@ class Router:
                     spent = int((time.monotonic() - started) * 1000)
                     attempts.append(Attempt(name, len(attempts) + 1, False, spent, type(error).__name__))
                     billed = (
-                        await meter.settle(held, name, spent, error=error, shown=shown, own_key=own)
+                        await meter.settle(
+                            held, name, spent, error=error, shown=whole is not None, own_key=own
+                        )
                         if meter and held
                         else None
                     )

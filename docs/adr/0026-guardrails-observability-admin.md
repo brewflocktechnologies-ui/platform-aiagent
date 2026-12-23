@@ -94,3 +94,20 @@ The first amendment's fixes were read by two more reviewers, who found them inco
   texts are.
 - Every list pages the same way (`limit`; `before` and `before_id` by time; `after` or `before` by name
   or number).
+
+## Amended after the fourth review, 2026-12-23
+
+- A line of the instructions is kept out of what is streamed, not only out of the stored answer
+  (`safety.LeakGuard`): the end of the text waits while it may still become such a line, and once one is
+  whole nothing more is shown. The check on the whole answer stays as it was.
+- An address is one in any writing: `HTTPS://`, `//host/x`, `www.host/x`. A tag of a page (`img`, `a`,
+  `iframe`, `script` and the like) is removed, whole or not at all when it arrives in pieces.
+- A tenant's answer shape may hold no `pattern`, no `patternProperties`, no `$id` or `$schema`, and a `$ref`
+  only into itself. The shape is checked against every answer on the loop that serves every tenant.
+  Not done: a time limit on the check itself, which a shape made of very deep nesting could still stretch.
+- A run that a limit stopped (message too long, model call limit, budget) ends COMPLETED with the reason
+  kept on the run and in `run.completed`; for an agent that promised a shape it ends FAILED with that
+  reason, since it has no sentence to give.
+- A call nobody is shown (sorting, a summary, a closing note) is tried again after a break. Any break
+  after text arrived is charged the hold, whoever saw the text.
+- `GET /admin/catalogue` gives what each model is known to do.

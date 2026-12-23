@@ -76,6 +76,31 @@ class Offer:
     )
 
 
+def _unsafe(shape: Any) -> list[str]:
+    """What a tenant's answer shape may not hold. The shape is checked against every answer inside the
+    service, which serves every tenant on one loop: an expression written to be slow (`^(a+)+$`) would
+    hold all of them up, and a reference to an address would make the service fetch it (found by review)."""
+    said: set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if "pattern" in node or "patternProperties" in node:
+                said.add("pattern and patternProperties are not accepted")
+            for key in ("$ref", "$dynamicRef"):
+                if key in node and not str(node[key]).startswith("#"):
+                    said.add("a $ref may only point inside the schema (#/...)")
+            if "$id" in node or "$schema" in node:
+                said.add("$id and $schema are not accepted")
+            for item in node.values():
+                walk(item)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(shape)
+    return sorted(said)
+
+
 def check(definition: dict[str, Any], offer: Offer) -> tuple[Definition | None, list[Problem]]:
     """The definition as it would be published, and everything that stops it."""
     try:
@@ -115,6 +140,7 @@ def check(definition: dict[str, Any], offer: Offer) -> tuple[Definition | None, 
                 Draft202012Validator.check_schema(shape)
             except SchemaError:
                 found.append(Problem(field=where, problem="not a valid JSON Schema"))
+            found.extend(Problem(field=where, problem=said) for said in _unsafe(shape))
     named = {"profile": parsed.profile, "triage_profile": parsed.triage_profile} | {
         f"routing.{category}.profile": route.profile for category, route in parsed.routing.items()
     }

@@ -112,3 +112,29 @@ def test_g02_17_a_model_whose_capabilities_are_not_declared_publishes_nothing() 
         ("profile", "its model flash is not known to support temperature"),
         ("profile", "the context size of its model flash is not known"),
     ]
+
+
+def shaped(**inside: Any) -> list[tuple[str, str]]:
+    shape = {"type": "object", "properties": {"reply": {"type": "string"} | inside}}
+    return problems(profile="mock", triage_profile="mock", output={"response_schema": shape})
+
+
+def test_an_answer_shape_may_not_hold_an_expression_or_point_outside_itself() -> None:
+    """Found by review: the shape is checked against every answer on the loop that serves every tenant,
+    so `^(a+)+$` in one tenant's shape would hold all of them up."""
+    assert shaped() == []
+    assert shaped(pattern="^(a+)+$") == [
+        ("output.response_schema", "pattern and patternProperties are not accepted")
+    ]
+    outside = problems(
+        profile="mock",
+        triage_profile="mock",
+        output={"response_schema": {"type": "object", "properties": {"a": {"$ref": "https://x.test/s"}}}},
+    )
+    assert outside == [("output.response_schema", "a $ref may only point inside the schema (#/...)")]
+    inside = {
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/a"}},
+        "$defs": {"a": {"type": "string"}},
+    }
+    assert problems(profile="mock", triage_profile="mock", output={"response_schema": inside}) == []

@@ -36,7 +36,7 @@ from agent_platform.persistence.ledger import BudgetExceeded
 from agent_platform.persistence.runs import LeaseLost
 from agent_platform.runtime import prompts
 from agent_platform.runtime.lifecycle import Segment
-from agent_platform.safety import SECRETS, StreamFilter, redact_personal, sanitise
+from agent_platform.safety import SECRETS, LeakGuard, StreamFilter, redact_personal, sanitise
 from agent_platform.spec import AgentSpec, Guardrails, Limits, Wording
 from agent_platform.tools.registry import Tool
 
@@ -160,6 +160,17 @@ class NotApproved(Exception):
 def build(deps: Deps) -> StateGraph[State]:
     spec, segment, limits = deps.spec, deps.segment, deps.spec.limits
     said, shape, guard = spec.wording, spec.output.response_schema, spec.guardrails
+    # Lines of the instructions that an answer may not recite: long enough to be the instructions' own
+    _guarded_lines = [line.strip() for line in spec.instructions.splitlines() if len(line.strip()) > 40]
+
+    def _stopped(outcome: str, reason: str, sentence: str) -> State:
+        """A run stopped by a limit. The reason is kept with the run, so that whoever lists runs can tell
+        such an end from an answer; an agent that promised a shape has no sentence to give in it, and
+        its run fails (found by review: it ended COMPLETED with words where JSON was promised)."""
+        if shape:
+            return {"outcome": "failed", "reason": reason}
+        return {"outcome": outcome, "reason": reason, "answer": sentence}
+
     granted = {name: deps.tools[name] for name in spec.tools if name in deps.tools}
     for name, rule in spec.tool_rules.items():
         if name in granted:  # this agent asks for more agreement, or another time limit (ADR-0021)
@@ -183,7 +194,7 @@ def build(deps: Deps) -> StateGraph[State]:
         last = state["messages"][-1]
         text = str(last.content)
         if len(text) > limits.max_input_chars:
-            return {"outcome": "blocked", "answer": said.too_long}
+            return _stopped("blocked", "message too long", said.too_long)
         changed: list[AnyMessage] = []
         named = 0
         for message in state["messages"]:
@@ -235,8 +246,8 @@ def build(deps: Deps) -> StateGraph[State]:
         # Call 0 of the run: the answering calls count from 1
         meter = Meter(segment.write, c, "assemble_context", 0, deps.prices, limits_now)
 
-        async def unseen(_text: str) -> None:
-            return None
+        async def unseen(_text: str) -> bool:
+            return False  # shown to nobody: a break mid-way can be tried again
 
         try:
             message, _ = await deps.router.stream(
@@ -260,10 +271,11 @@ def build(deps: Deps) -> StateGraph[State]:
     async def call_model(state: State) -> State:
         await enter("call_model")
         if state.get("model_calls", 0) >= limits.max_model_calls:
-            return {"outcome": "limit", "reason": "model call limit", "answer": said.limit}
+            return _stopped("limit", "model call limit", said.limit)
         pending, flushed = "", time.monotonic()
 
         shown = StreamFilter(spec.link_hosts)
+        kept = LeakGuard(_guarded_lines)
 
         async def on_text(text: str) -> bool:
             nonlocal pending, flushed
@@ -271,7 +283,9 @@ def build(deps: Deps) -> StateGraph[State]:
                 # An answer of a promised shape is given whole, once it is known to have that shape: half
                 # of an object is of no use to whoever reads it, and filtering it as words breaks it
                 return False
-            pending += shown.feed(text)  # filtered before it is streamed (ADR-0007)
+            # A line of the instructions is kept back before anything else: it is looked for in the
+            # text as the model gave it, as the answer check does
+            pending += shown.feed(kept.feed(text))  # filtered before it is streamed (ADR-0007)
             if time.monotonic() - flushed >= 0.1:  # batched, to bound the writes (ADR-0007)
                 await segment.emit("message.delta", {"text": pending})
                 pending, flushed = "", time.monotonic()
@@ -298,7 +312,7 @@ def build(deps: Deps) -> StateGraph[State]:
         except BudgetExceeded as refused:
             metrics.REFUSED.labels(scope=refused.scope).inc()
             await segment.emit("budget.warning", {"scope": refused.scope, "hard": True})
-            return {"outcome": "limit", "reason": f"budget: {refused.scope.lower()}", "answer": said.budget}
+            return _stopped("limit", f"budget: {refused.scope.lower()}", said.budget)
         except (ModelUnavailable, Unpriced) as error:
             return {
                 "outcome": "failed",
@@ -308,7 +322,7 @@ def build(deps: Deps) -> StateGraph[State]:
             }
         for scope in sorted(meter.warned):  # over a soft limit: told, not stopped
             await segment.emit("budget.warning", {"scope": scope, "hard": False})
-        pending += shown.flush()
+        pending += shown.feed(kept.flush()) + shown.flush()
         if pending:
             await segment.emit("message.delta", {"text": pending})
         used = (attempts[-1].usage or {}).get("total_tokens", 0)
@@ -486,9 +500,7 @@ def build(deps: Deps) -> StateGraph[State]:
         # What the answer says, whatever way it is written down: a line of the instructions inside a JSON
         # text is found as the line it is, not as its escapes
         words = "\n".join(_texts(given)) if given is not None else raw
-        leaked = any(
-            line.strip() in words for line in spec.instructions.splitlines() if len(line.strip()) > 40
-        )
+        leaked = any(line in words for line in _guarded_lines)
         found = state.get("passages", [])
         if shape and raw and not leaked:
             # Checked as the model gave it, then filtered text by text (filtering the whole of it as words

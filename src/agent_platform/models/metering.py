@@ -68,7 +68,8 @@ class Meter:
         - answered with usage: the usage at the pinned prices;
         - answered without usage: the whole hold, recorded as USAGE_MISSING;
         - failed before anything could have been billed (refused, unreachable): nothing;
-        - failed where the provider may have worked (a timeout, a break mid-answer): the whole hold."""
+        - failed where the provider may have worked (a timeout, a break mid-answer): the whole hold.
+        `shown`: something of the answer had arrived, whether or not anybody was shown it."""
         fields: dict[str, Any] = {"latency_ms": latency_ms, "own_key": own_key}
         if error is None:
             used = normalise(usage)

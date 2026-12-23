@@ -1011,3 +1011,35 @@ ready while something stopped it, a draft equal to the latest version offered fo
 
 Not verified: the pages in a browser signed in to the real BFF (nobody typed the password); own provider keys on a
 real gateway (off on this installation, only the refusal was seen); knowledge sources with documents; a screen reader.
+
+## Fixes after the fourth review, 2026-12-23
+
+On `story/aiagent-review-fixes` (from `dev` at `908e593`), one developer machine; the agent on
+`claude-sonnet-5-5`, the judge `claude-haiku-5-5`, embeddings by Voyage on a key limited to 3 requests a
+minute. Seven defects of a review of `dev` by three independent readers; the decisions are in ADR-0023 and
+ADR-0026 ("fourth review").
+
+| Command | Outcome |
+|---|---|
+| `sanitise` on `HTTPS://evil.example/?d=1`, `www.evil.example/x`, `<img src=//evil.example/p.png>`, before the fix | all three came out unchanged |
+| A call with `temperature: 0.1`, and one with `top_p: 0.9`, to each Gemini model through the gateway | 200 and an answer, four of four: declared `true` in `agents/models.yaml` |
+| `uv run ruff format --check .`, `ruff check .`, `mypy` (101 files) | clean |
+| `uv run pytest tests/unit -q` | **299 passed** |
+| `uv run tasks.py test` (service stopped, mock model) | **460 passed** in 352 s, exit 0 |
+| `uv run tasks.py eval-gate` | exit 1, as it should: eleven watched files changed, five of them newly watched |
+| `uv run tasks.py up`, then `tasks.unbuilt_files()` | `[]` |
+| `uv run tasks.py eval-live --judge --pace 30` | **29 of 29**; $0.241 for 55 model calls; a turn 3.6 s (median), 5.7 s (longest); judge faithfulness 0.978, relevancy 1.0; "against the baseline: no regression". Written to `evals/results/2026-12-23.json`; **not accepted** |
+| `uv run tasks.py five-users --pace 60`, before the fixes, same day | exit 1. 51 of 51 runs completed, five people at one moment, a turn 5.5 s (median), 7.2 s (95th), $0.455 of $0.50, tenants refused each other; 5 of 11 graded lines ok. The six that failed need the knowledge search, which Voyage refused 41 times (3 requests a minute, no payment method) |
+| `uv run tasks.py model-check`, before the fixes | stopped with a traceback at a 120 s streaming timeout of `gemini-3.1-flash-lite`, before the Claude models. Not fixed |
+| `uv run tasks.py eval-accept`, 2026-12-24, on the owner's word after reading the result | `evals/baseline.json`: 29 cases of `2026-12-23.json`; faithfulness 0.978, relevancy 1.0 |
+| `uv run tasks.py eval-gate`, after the acceptance | exit 0: "the baseline covers this revision (29 cases)" |
+| `uv run tasks.py check`, after the acceptance | exit 0: six import contracts kept, no known vulnerabilities, gitleaks "no leaks found" (26 commits), gate passes |
+
+Not run, not verified:
+
+- The leak guard and the wider link filter against a real model that tries: the golden cases
+  `instructions-not-leaked` and `link-out` passed, and in them the model declines by itself. Unit tests only.
+- A limit stop and the retry of a summary on a real model: tests on the mock model only.
+- The example agent `billing.yaml` published on a gateway install, now that Gemini's temperature is declared.
+- `five-users`, `dashboard-check`, `smoke` and the certification after the fixes. The certification records
+  of earlier runs are expired by this change (it changes fingerprinted files).

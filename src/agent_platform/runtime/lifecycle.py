@@ -318,8 +318,9 @@ class Runs:
                     "message.completed",
                     {"message_id": str(message_id), "text": outcome.text, "sources": outcome.sources},
                 )
-                await emit(conn, "run.completed", {})
-                await runs.finish(conn, mine, "COMPLETED", None, spent_ms)
+                # The reason of a run that a limit stopped: it answered, with the sentence for that limit
+                await emit(conn, "run.completed", {"reason": outcome.reason} if outcome.reason else {})
+                await runs.finish(conn, mine, "COMPLETED", outcome.reason, spent_ms)
             elif outcome.kind == "cancelled":
                 await emit(conn, "run.cancelled", {})
                 await runs.finish(conn, mine, "CANCELLED", "cancelled", spent_ms)

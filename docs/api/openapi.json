@@ -330,6 +330,26 @@
             "title": "Approvals",
             "type": "array"
           },
+          "capabilities": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
           "ceilings": {
             "additionalProperties": {
               "type": "string"
@@ -362,7 +382,8 @@
           "profiles",
           "ceilings",
           "approvals",
-          "definition_schema"
+          "definition_schema",
+          "capabilities"
         ],
         "title": "Catalogue",
         "type": "object"

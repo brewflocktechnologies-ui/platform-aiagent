@@ -344,3 +344,26 @@ def test_text_the_caller_kept_to_itself_does_not_stop_a_second_try() -> None:
 
     assert attempts(shown) == []  # shown to a person: never said twice
     assert attempts(kept) == [("a", False), ("a", True)]  # kept back: asked again, and answered
+
+
+def test_a_break_after_text_arrived_is_charged_whoever_saw_it() -> None:
+    """Found by review: a break in an answer nobody was shown (a summary, an answer of a promised shape)
+    was charged nothing, though the provider had begun to answer; and a summary was never tried again."""
+    told: list[tuple[str, bool]] = []
+
+    class Counting:
+        async def hold(self, model: str, size: int, most: int) -> tuple[UUID, Any]:
+            return UUID(int=0), 0
+
+        async def settle(self, held: Any, model: str, spent: int, **said: Any) -> None:
+            if "error" in said:
+                told.append((type(said["error"]).__name__, said["shown"]))
+
+    async def kept(_: str) -> bool:
+        return False
+
+    router = Router({"p": [("a", Scripted(script=["mid", ConnectionError()]))]}, backoff=0)
+    done = asyncio.run(router.stream("p", [HumanMessage(content="hi")], [], 9, kept, Counting()))  # type: ignore[arg-type]
+    # the break mid-way had text: charged; the refused connection had none: not; then it answered
+    assert told == [("ConnectionError", True), ("ConnectionError", False)]
+    assert [(a.model, a.ok) for a in done[1]] == [("a", False), ("a", False), ("a", True)]

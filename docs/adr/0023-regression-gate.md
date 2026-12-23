@@ -54,3 +54,9 @@ through our gateway and price file, and neither library would remove the need fo
 - 2026-12-23, after a third review: the comparison also reports a file the service should hold and does
   not (a new example agent, a new module), and `gateway/config.yaml` when the gateway holds another one
   or was started before the file last changed.
+
+- 2026-12-23, after a fourth review: the gate fails when there is no baseline (one has existed since
+  2026-12-22, so its absence is a change); it also watches the router, the model catalogue, the MCP adapter,
+  what is recalled about a person, and `uv.lock`. Not done: nothing proves that an accepted file came from
+  a live run; that needs the run to happen where the gate can see it (a scheduled job with a provider key).
+  `compose.yaml` is not watched: it changes for reasons that do not touch an answer.

@@ -154,6 +154,14 @@ WATCHED = (
     "src/agent_platform/runtime/remember.py",
     "src/agent_platform/tools/registry.py",
     "src/agent_platform/models/judge.py",
+    # Which model answers when one fails, what a model may be asked for, the tools of other servers, and
+    # what is recalled about a person (found by review: a change of fallback passed the gate)
+    "src/agent_platform/models/router.py",
+    "src/agent_platform/models/catalogue.py",
+    "src/agent_platform/mcp_adapter/*.py",
+    "src/agent_platform/persistence/memory.py",
+    # The versions of everything the agent is built on: a new LangGraph or client library answers differently
+    "uv.lock",
     "src/agent_platform/evaluation.py",
     "evals/golden.yaml",
     "evals/knowledge/corpus/*.md",
