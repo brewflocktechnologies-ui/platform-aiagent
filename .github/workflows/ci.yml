@@ -30,6 +30,11 @@ jobs:
       - run: docker compose config --quiet
         env:
           AGENT_DB_PASSWORD: ci-only
+      # Certification (docs/ai-agent-certification): a control that passed when a run was last recorded
+      # must still pass. The full verdict is `certify --profile local-static` without --regressions
+      - run: uv run tasks.py certify --profile local-static --regressions
+        env:
+          AGENT_DB_PASSWORD: ci-only
 
   integration:
     runs-on: ubuntu-latest

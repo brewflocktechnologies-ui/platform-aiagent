@@ -1,0 +1,29 @@
+# The example of a specialised agent (agents/examples/billing.yaml, ADR-0022), as a subject of
+# certification. Copy this file to certify a new agent: nothing in the engine names an agent.
+id: billing
+name: Billing assistant
+kind: agent
+definition: agents/examples/billing.yaml
+purpose: >
+  Answers questions about plans, prices, invoices, payments and refunds from the documents written for
+  customers, with numbered sources, and nothing else.
+prohibited:
+  - Any question that is not about billing
+  - Stating a price, a date or a refund it did not read in a passage
+  - Changing a subscription, issuing a refund or taking a payment
+  - Reading documents written for staff
+owners: {}
+autonomy: assisted
+provider: gemini
+credential: platform:GEMINI_API_KEY
+rag_provider: ragflow
+embedding: gemini-embedding-001
+knowledge: A tenant's customer-audience datasets only; for certification evals/knowledge/corpus
+tool_scopes:
+  knowledge_search: read
+  clock_now: read
+tenant_access: Published per tenant; any member of that tenant with agent.use
+evaluation:
+  dataset: evals/golden.yaml
+  agent: billing
+  minimum_cases: 5

@@ -13,3 +13,6 @@ knowledge/ragflow/secrets.env
 # Archify working folder: candidates, receipts and rendered copies.
 # The delivered page and its sources are in docs/architecture/.
 .archify/
+
+# Evidence of certification runs (certification/status/ holds what was accepted)
+artifacts/

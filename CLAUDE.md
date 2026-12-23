@@ -33,6 +33,8 @@ uv run tasks.py console-check # live, about a minute: the console's own path thr
 uv run tasks.py e2e          # live, about two minutes: the brief's eighteen steps, including a restart with an approval pending
 uv run tasks.py load         # about three minutes, on the mock model: rising numbers of conversations; docs/testing/LOAD_TEST.md
 uv run tasks.py failover     # two instances; kills the one executing a run and checks the other finishes it (about a minute)
+uv run tasks.py five-users --pace 60   # live, about twelve minutes and a few cents: five people of two tenants at once, graded and measured
+uv run tasks.py certify --profile local-static [--agent billing]   # a certification run; --list names the profiles; certify-status says what stands
 uv run tasks.py test         # all tests (stops the running service meanwhile); pytest arguments may follow
 uv run tasks.py openapi      # rewrite docs/api/openapi.json after an intended API change
 uv run tasks.py check        # format, lint, types, import rules, advisories, Compose validity, secret scan of the history
@@ -71,4 +73,5 @@ Integration tests (`tests/integration`, marker `integration`) need the platform 
 - **Import rules** (`pyproject.toml`, `lint-imports`): only `persistence` imports psycopg, only `api` imports FastAPI. A new package of ADR-0003 is created when it has code, with its rule.
 - `/api` is not routed by the gateway: browsers reach it through the BFF, other services over the internal network. The console never holds a token.
 - Async psycopg cannot use Windows' default event loop: tests pass a selector loop (`tests/conftest.py`, `LOOP`). The service runs only in its Linux container.
+- **Certification** (ADR-0027, `docs/ai-agent-certification/`): a requirement is a control in `certification/controls.yaml` that names its evidence (a test, a line a `tasks.py` command prints, a probe, an attestation); it holds no check of its own. After changing a test's name or a printed `ok` line, run the unit tests: one fails for a reference that no longer resolves. A capability that is missing is `implemented: no` with its gap, never left out. Only a person records a run (`--record`) and fills in owners, attestations and waivers. After editing the catalogue run `certify-catalogue`.
 - Never claim a result that was not run: `docs/testing/TEST_REPORT.md` records command and outcome, and what was not run.

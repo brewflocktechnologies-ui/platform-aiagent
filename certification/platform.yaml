@@ -1,0 +1,13 @@
+# The generic agent platform, as a subject of certification: what every agent is built on.
+id: platform
+name: Generic agent platform
+kind: platform
+purpose: >
+  The reusable foundation of every agent of the support platform: the run lifecycle and graph, checkpoints,
+  memory, the model router and budget ledger, the knowledge port, the tool registry and approvals, identity
+  and tenancy, guardrails, evaluation, observability, and this certification engine.
+prohibited:
+  - Running for people outside ENVIRONMENT=local without the model gateway (no mock model for real people)
+  - Any table, role or grant of its own (schema belongs to platform-db)
+# Nobody has been named. The control that asks for owners fails until a person writes them here
+owners: {}

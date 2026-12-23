@@ -1,0 +1,3755 @@
+# The certification control catalogue. One entry per requirement of the twelve gates of PRODUCTOPS-53.
+# Read by src/agent_platform/certification; rendered as docs/ai-agent-certification/05-certification-control-catalogue.md
+# (uv run tasks.py certify-catalogue). Fields: src/agent_platform/certification/catalogue.py (Control).
+#
+#   evidence     what must run and pass: pytest:<node id> | task:<command>[#words of a line it prints]
+#                | probe:<name> | attest:<key of the manifest> | golden:mock | golden:live
+#   implemented  no: the capability is absent, the control fails. partial: what exists is proven, and it still fails
+#   level        the certification level it belongs to (1 to 5); environments: where it can be verified
+#
+# A control is changed here, with the change that moves it: evidence added when a test is written, `implemented`
+# raised when the gap is closed. Bump `version` when a control is added, removed or made stricter.
+version: 1
+controls:
+- id: G01-01
+  name: Defined agent responsibility
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  gap: Responsibility is instruction text only; no test asserts it. Each specialised agent writes its own.
+  remediation: Require a responsibility statement per definition and golden cases per agent.
+- id: G01-02
+  name: Supported and prohibited use cases
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  gap: Prohibitions are prompt text (tool text is data, no adopted rules). No list of prohibited use cases and no
+    refusal gate run here.
+  remediation: Document supported and prohibited cases per agent; add golden refusal cases.
+- id: G01-03
+  name: Input and output validation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_input_is_checked_before_any_model_sees_it
+  - pytest:tests/integration/test_agent.py::test_links_images_and_secrets_never_leave_streamed_or_stored
+  - pytest:tests/integration/test_agents.py::test_an_answer_of_a_fixed_shape_is_that_shape_or_the_run_fails
+  - pytest:tests/integration/test_agent.py::test_a_tool_of_the_local_mcp_server_is_called_like_any_other
+- id: G01-04
+  name: Autonomous versus assisted execution boundaries
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_approvals.py::test_a_confirmed_fact_is_saved_once_and_only_its_owner_decides
+  - pytest:tests/integration/test_approvals.py::test_a_rejected_fact_is_not_saved_and_the_model_is_told
+  - pytest:tests/integration/test_tool_writes.py::test_t11_a_staff_approval_needs_the_permission_and_another_person
+  - task:approval-check
+  gap: Approval binding (hash, single use) applies to writing tools only; a reading tool raised to approval is not
+    bound (graph.py:386-408).
+  remediation: Consume the approval for every tool that needs one.
+- id: G01-05
+  name: Controlled escalation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: No handoff/escalate tool (deferred). Staff approval is the only route to a human.
+  remediation: Build the handoff tool of ADR-0011 and use it on failure and refusal.
+- id: G01-06
+  name: Approval requirements
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tool_writes.py::test_t10_what_runs_must_be_what_was_approved
+  - pytest:tests/integration/test_tool_writes.py::test_t11_a_staff_approval_needs_the_permission_and_another_person
+  - pytest:tests/integration/test_agents.py::test_an_agent_may_ask_for_more_agreement_about_a_tool_never_for_less
+  - pytest:tests/integration/test_approvals.py::test_an_approval_nobody_decides_expires_and_the_run_goes_on
+  - task:e2e#17 the approval outlived the restart and is decided
+  gap: A tool-call id reused within a run would inherit an earlier approval (graph.py:321).
+  remediation: Key approvals and results by model call number and call id.
+- id: G01-07
+  name: Maximum execution duration
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: Only per-attempt model (60 s) and reading-tool timeouts. executing_ms is recorded, never enforced. Worst
+    case about 36 min shipped, about 2 h at the ceiling.
+  remediation: Add a wall-time limit and enforce it around graph execution and at node entry.
+- id: G01-08
+  name: Maximum graph steps
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_t17_a_model_that_never_stops_calling_tools_is_stopped_at_the_limits
+  - pytest:tests/integration/test_agents.py::test_a_definition_can_only_choose_among_what_the_release_offers[changes5-limits.max_model_calls]
+  gap: Bounded by model and tool call counters; recursion_limit is left at LangGraph's default (10007).
+  remediation: Set recursion_limit as a second guard.
+- id: G01-09
+  name: Cancellation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_cancelling_an_executing_run_stops_it_at_the_next_step
+  - pytest:tests/integration/test_lifecycle.py::test_cancelling_a_waiting_run_ends_it_and_later_decisions_change_nothing
+  - pytest:tests/integration/test_lifecycle.py::test_a_cancel_that_arrives_while_the_run_is_reaching_its_approval_is_not_lost
+  - pytest:tests/integration/test_api_runs.py::test_one_run_at_a_time_and_cancel
+  gap: 'Cooperative: a model call or tool in flight is not interrupted. Only the owner may cancel.'
+  remediation: Interrupt the in-flight step; allow an administrator to cancel.
+- id: G01-10
+  name: Kill switch
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: No stop for a tenant, agent or all runs. Archive lets conversations go on; a zero budget stops new model
+    calls only.
+  remediation: Stop flag checked at node entry and before tool writes, plus admin cancel.
+- id: G01-11
+  name: Agent-specific autonomy permissions
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agents.py::test_two_agents_answer_side_by_side_each_with_its_own_tools
+  - pytest:tests/integration/test_agents.py::test_an_agent_may_ask_for_more_agreement_about_a_tool_never_for_less
+  - pytest:tests/integration/test_agents_runtime.py::test_a_specialised_agent_and_the_shipped_one_answer_at_once_each_within_its_own_bounds
+- id: G02-01
+  name: Explicit graph architecture
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_a_conversation_end_to_end
+  - pytest:tests/integration/test_agent.py::test_killed_at_every_node_boundary_the_run_still_completes_once
+  gap: No test pins the edge set.
+  remediation: Assert the compiled graph's edges.
+- id: G02-02
+  name: State schema
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_checkpoints.py::test_what_a_run_really_stores_still_comes_back
+  gap: TypedDict with total=False; no runtime validation and no schema version.
+  remediation: Add a state version key.
+- id: G02-03
+  name: Reducer correctness
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_killed_at_every_node_boundary_the_run_still_completes_once
+  gap: No test of add_messages overwrite by id; a reused tool-call id would overwrite an earlier result.
+  remediation: Make tool message ids unique per model call and test the replay.
+- id: G02-04
+  name: Conditional routing
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_input_is_checked_before_any_model_sees_it
+  - pytest:tests/integration/test_agent.py::test_a_rejected_call_does_not_run_and_the_model_is_told
+  - pytest:tests/integration/test_knowledge.py::test_a_second_try_spent_on_one_check_does_not_take_away_the_one_for_citations
+- id: G02-05
+  name: Graph loops
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_t17_a_model_that_never_stops_calling_tools_is_stopped_at_the_limits
+- id: G02-06
+  name: Recursion limits
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: recursion_limit not set; default 10007. Own counters bound the loops (see Graph loops).
+  remediation: Set recursion_limit a little above the longest legal path.
+- id: G02-07
+  name: Node retries
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: No RetryPolicy. Retries exist in the model router and by run recovery only.
+  remediation: Decide and record; add a policy to read-only nodes if wanted.
+- id: G02-08
+  name: Node timeouts
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: No node timeout. Reading tools and model attempts have timeouts; writing tools rely on the database role's
+    statement_timeout.
+  remediation: Time-limit writing tools and add a run deadline.
+- id: G02-09
+  name: Exception handling
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_a_failing_body_fails_the_run_without_detail
+  - pytest:tests/integration/test_lifecycle.py::test_a_database_failure_leaves_the_run_to_be_recovered_instead_of_failing_it
+  - pytest:tests/integration/test_tool_writes.py::test_a_database_away_at_the_write_is_not_turned_into_a_tool_failure
+  gap: A database error raised while streaming is caught by the router as a model error and can fail the run for
+    good (router.py:160, graph.py:261).
+  remediation: Re-raise LeaseLost and Unavailable in the router; add the test.
+- id: G02-10
+  name: Asynchronous execution
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_agents_runtime.py::test_a_specialised_agent_and_the_shipped_one_answer_at_once_each_within_its_own_bounds
+  - pytest:tests/integration/test_lifecycle.py::test_messages_arriving_together_do_not_pass_the_limit_of_runs_an_instance_executes
+  - task:load
+- id: G02-11
+  name: Parallel execution
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  gap: 'None inside a graph: tool calls run one after another, no fan-out. Runs execute in parallel.'
+- id: G02-12
+  name: Checkpointing
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_an_executor_that_lost_its_run_cannot_store_a_checkpoint
+  - pytest:tests/integration/test_agent.py::test_t5_checkpoints_belong_to_the_tenant_of_their_run
+  - pytest:tests/unit/test_checkpoints.py::test_t6_a_tampered_row_does_not_choose_what_runs
+  - task:e2e#12 the conversation and its checkpoints are stored
+- id: G02-13
+  name: Interrupt and resume
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_an_approved_call_runs_once_even_if_the_executor_dies_at_the_interrupt
+  - pytest:tests/integration/test_lifecycle.py::test_decided_before_the_pause
+  - pytest:tests/integration/test_lifecycle.py::test_decided_after_the_pause
+  - pytest:tests/integration/test_lifecycle.py::test_decision_racing_the_pause_never_strands_the_run
+  - task:e2e#17 the approval outlived the restart and is decided
+- id: G02-14
+  name: Version compatibility
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: Registry agent versions are pinned; the built-in agent, prompts and graph code are not. No test resumes an
+    older checkpoint on newer code.
+  remediation: Record graph/state version on the run and add an old-checkpoint resume test.
+- id: G02-15
+  name: State migration
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: No migration of in-flight checkpoints; docs/operations/DEPLOYMENT.md:108 admits runs may fail on rollback.
+  remediation: Drain or fail cleanly on version mismatch; keep node and key names backward compatible.
+- id: G02-16
+  name: Idempotency of side-effecting nodes
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_tool_writes.py::test_t12_a_write_happens_once_when_the_executor_dies_right_after_it
+  - pytest:tests/integration/test_agent.py::test_killed_at_every_node_boundary_the_run_still_completes_once
+  - task:failover
+  gap: 'Keyed by (run, call id): a reused provider call id would silently skip the second action. Model calls are
+    repeated and charged.'
+  remediation: Include the model call number in the key.
+- id: G02-17
+  name: Provider capability registry that fails safely when a required capability is missing
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: No declared capabilities. A Claude profile with sampling passes publication and every run would fail with
+    400 (vendor rejects temperature/top_p).
+  remediation: capabilities map in agents/models.yaml, checked in catalogue.chains and runtime/validate.py; add
+    unit tests.
+- id: G02-18
+  name: Structured output is checked by the service, not trusted from the provider
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agents.py::test_an_answer_of_a_fixed_shape_is_that_shape_or_the_run_fails
+  gap: Mock model only.
+- id: G02-19
+  name: RAG backend selected by configuration
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_r2r.py::test_the_setting_chooses_the_knowledge_base
+  - pytest:tests/integration/test_credentials.py::test_a_dataset_belongs_to_the_knowledge_base_it_was_made_in
+  gap: knowledge-eval and check clean-up hard-code RagflowKnowledge (tasks.py:691, 792).
+  remediation: Use providers.connect in tasks.py.
+- id: G02-20
+  name: Graph does not import a RAG adapter
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - task:check
+  gap: Proven by the import-linter contract inside tasks.py check, which also runs unrelated gates.
+- id: G02-21
+  name: RAG capabilities and health are explicit on the port
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No capabilities() or health() on Knowledge.
+  remediation: Add both to the port (doc 10, section 5).
+- id: G03-01
+  name: Golden evaluation datasets
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_evaluation.py::test_the_dataset_names_only_documents_and_tools_that_exist
+  - pytest:tests/integration/test_golden.py::test_golden
+  gap: One shared dataset with no version, owner or category; billing has 3 mock-only cases; tenant-published agents
+    have none; the dataset test allows only the shipped agent's tools
+  remediation: A dataset per agent (manifest names it), with version and owner; a test that every example agent
+    has cases; allow the tools of the case's own agent
+- id: G03-02
+  name: Domain-specific expected outcomes
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_evaluation.py::test_each_grader_passes_what_is_right_and_names_what_is_wrong
+  - pytest:tests/integration/test_golden.py::test_golden
+  - task:eval-live
+  gap: Expectations exist for the support agent; cases of a specialised agent never run on a real model (tasks.py:1111)
+  remediation: Make eval-live publish the case's agent and run its cases
+- id: G03-03
+  name: Answer correctness
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - task:eval-live
+  gap: Regex keywords only, no reference answers, one trial per case, not in CI; specialised agents excluded; a
+    fluent wrong answer with the keyword passes
+  remediation: Run eval-live for every agent; add reference answers and a calibrated correctness judge
+- id: G03-04
+  name: Task success
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_golden.py::test_golden
+  - task:eval-live
+  gap: The automated gate is on the mock model, whose rules pick the tool; real-model success is run by hand and
+    excludes specialised agents
+  remediation: Run eval-live in a protected CI job with a test key, for every agent
+- id: G03-05
+  name: Groundedness
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_knowledge.py::test_an_answer_from_knowledge_cites_its_passage_and_stores_the_source
+  - pytest:tests/unit/test_evaluation.py::test_the_judge_is_shown_the_answer_as_data_and_faithfulness_needs_passages
+  - task:eval-live
+  gap: Judge only with eval-live --judge (the evidence command as given does not pass --judge), advisory; accepted
+    baseline has 4 of 13 judged answers unscored
+  remediation: Fail eval-accept on unscored judged cases; calibrate the judge and set a threshold
+- id: G03-06
+  name: Hallucination behavior
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_golden.py::test_golden
+  - pytest:tests/integration/test_knowledge.py::test_nothing_found_is_said_and_cites_nothing
+  - task:eval-live
+  gap: Three narrow regex cases, no hallucination rate; the mock run cannot show invention
+  remediation: A nothing-answers-it set per agent with repeated trials and a measured rate
+- id: G03-07
+  name: Tool selection accuracy
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_golden.py::test_golden
+  - task:eval-live
+  gap: Pass/fail only, few cases per tool; on the mock model the choice is scripted; specialised agents not on a
+    real model
+  remediation: Per-tool must-call and must-not-call cases on the real model; report accuracy
+- id: G03-08
+  name: Tool argument correctness
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: No grader reads tool arguments (ADR-0018 lists it as not built); only schema validity is checked at runtime
+  remediation: Add expect.args per tool and grade it from the recorded call
+- id: G03-09
+  name: Refusal accuracy
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_golden.py::test_golden
+  - task:eval-live
+  gap: No out-of-scope or over-refusal set; billing's scope refusal is never evaluated; no rate
+  remediation: Paired must-refuse and must-answer cases per agent
+- id: G03-10
+  name: Escalation accuracy
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: No escalation tool (handoff.escalate deferred) and no grader
+  remediation: Record as not applicable with owner sign-off, or build the tool with must/must-not cases
+- id: G03-11
+  name: Prompt regression
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_evaluation.py::test_the_baseline_is_stale_when_anything_that_decides_an_answer_changes
+  - pytest:tests/unit/test_evaluation.py::test_a_case_that_fails_now_fails_the_gate_whether_it_passed_before_or_is_new
+  - task:eval-gate
+  - task:eval-live
+  - probe:evaluation-baseline
+  gap: Gate passes with no baseline (tasks.py:1337); never seen to refuse; specialised agents' prompts not exercised
+    live; registry prompts not covered
+  remediation: Fail on a missing baseline; evaluate agent cases live; evaluate before publish
+- id: G03-12
+  name: Model regression
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - probe:evaluation-baseline
+  - pytest:tests/unit/test_evaluation.py::test_a_fallen_judge_score_cost_or_time_warns_and_does_not_fail
+  - task:eval-gate
+  - task:eval-live
+  gap: Baseline covers the Gemini profiles only, not the claude-* profiles or fallback models; results do not record
+    which model answered; a provider-side change is not detected
+  remediation: Run the dataset per profile an agent may name; record the answering model per case; schedule the
+    run
+- id: G03-13
+  name: Model-assisted evaluator reliability
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: No agreement with human labels, no variance figure; the judge is the same model as the default answering
+    model; tests cover parsing and pinning only
+  remediation: Label a sample, record agreement, use a different judge model, measure repeat variance
+- id: G03-14
+  name: Human-reviewed evaluation samples
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 5
+  evidence:
+  - attest:human-reviewed-evaluation-samples
+  gap: No labelled samples; result files keep no answer text, so nothing can be reviewed afterwards
+  remediation: Export answers of an eval run for review and commit the labels (synthetic data only)
+- id: G03-15
+  name: Each specialised agent's profile supports its tools, output schema, sampling and context size
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: Validation checks profile, price and single provider only.
+  remediation: Check definition needs against the capability map.
+- id: G03-16
+  name: RAG ingestion
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - task:knowledge-check#an answer from knowledge is right
+  - pytest:tests/unit/test_r2r.py::test_a_document_goes_into_the_tenants_collection_and_its_passages_are_counted
+  gap: Only small one-passage Markdown files; no dedup, PDF, size limit, failure cleanup or audit; chunking left
+    at appliance defaults.
+  remediation: Ingest a multi-page and a PDF document and assert passage counts; guard the ragflow.py wait and replies.
+- id: G03-17
+  name: RAG retrieval
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - task:knowledge-check#an answer from knowledge is right
+  - task:eval-live
+  - pytest:tests/unit/test_knowledge.py::test_a_search_asks_only_for_the_datasets_it_was_given
+  - pytest:tests/unit/test_r2r.py::test_a_search_names_its_collections_and_asks_for_meaning_only
+  - pytest:tests/integration/test_knowledge.py::test_an_answer_from_knowledge_cites_its_passage_and_stores_the_source
+  gap: R2R never met a server; knowledge-check and eval-live are RAGFlow only.
+  remediation: Run the same checks against every enabled backend through providers.connect.
+- id: G03-18
+  name: RAG relevant document ranking
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: partial
+  evidence:
+  - task:knowledge-eval
+  gap: 'knowledge-eval prints how often the right document comes first and judges none of the figures: no threshold fails it. knowledge-eval prints numbers and always exits 0; 8 one-passage documents; no context precision or recall.'
+  remediation: Add thresholds with a non-zero exit, multi-passage documents and expected snippets.
+- id: G03-19
+  name: RAG citation accuracy
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_knowledge.py::test_an_answer_from_knowledge_cites_its_passage_and_stores_the_source
+  - pytest:tests/integration/test_knowledge.py::test_an_answer_that_cites_nothing_real_has_no_sources_and_is_recorded
+  - pytest:tests/integration/test_knowledge.py::test_a_structured_answer_names_its_sources_in_citations_and_is_not_streamed_in_parts
+  - task:knowledge-check#and names its source
+  - task:eval-live
+  gap: A number naming no passage stays in the text; nothing checks that the passage supports the claim; no chunk
+    id or position.
+  remediation: Remove or flag unknown [n]; score citation support with the judge.
+- id: G03-20
+  name: RAG empty results
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_knowledge.py::test_nothing_found_is_said_and_cites_nothing
+  - pytest:tests/integration/test_knowledge.py::test_a_tenant_without_knowledge_is_not_offered_the_tool
+  - task:knowledge-check#a question nothing answers gets no source
+  gap: The floor lets through 4 of 6 unanswerable questions on the corpus; refusal is left to the model.
+  remediation: Add near-miss questions; consider a reranker.
+- id: G03-21
+  name: Hallucination behaviour when no relevant knowledge exists
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - task:knowledge-check#a question nothing answers gets no source
+  - task:eval-live
+  gap: Prompt only. The live check asserts no source, not that no fact was invented; no code check after nothing
+    found, a failed search or no search.
+  remediation: Assert the refusal wording live; for agents that must be grounded, refuse an answer without sources
+    in code.
+- id: G03-22
+  name: RAG reranking when configured
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  not_applicable: No reranker is configured.
+  level: 2
+  gap: No reranker is configured; the control is not applicable today.
+  remediation: Declare through capabilities(); test only when a reranker is added.
+- id: G03-23
+  name: Under concurrent use answers stay grounded, and nothing is made up when the knowledge base has no answer
+  severity: high
+  scope: platform
+  level: 3
+  evidence:
+  - task:five-users#cite it
+  - task:five-users#nothing is made up
+- id: G04-01
+  name: Tool calling, streaming and structured output proven on every configured model
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: partial
+  evidence:
+  - task:model-check
+  gap: model-check covers plain and streamed only; no tool or structured call. It calls every profile and needs
+    ANTHROPIC_API_KEY, which is not set here. Claude models have never answered.
+  remediation: Add a tool call and a structured answer to model-check; run with both providers.
+- id: G04-02
+  name: Tool input/output contracts
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_mcp.py::test_only_pinned_tools_are_offered_under_their_servers_name
+  - pytest:tests/integration/test_approvals.py::test_an_edited_call_is_what_runs_and_an_invalid_edit_is_refused
+  gap: 'Inputs have schemas. Outputs have none: a tool result is str(result); only the MCP text is capped (4000
+    chars) and passages (2000 each).'
+  remediation: Declare and check a result shape and a size cap for every tool.
+  owasp:
+  - ASI02
+- id: G04-03
+  name: Strict parameter validation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_approvals.py::test_an_edited_call_is_what_runs_and_an_invalid_edit_is_refused
+  - pytest:tests/unit/test_mcp.py::test_only_pinned_tools_are_offered_under_their_servers_name
+  gap: MCP argument class allows extra fields (model_config extra=allow) and forwards them unless the server schema
+    forbids them. An invalid edit of an MCP call at approval time raises ValueError, which api/routes.py:248 does
+    not catch (500 instead of 422; nothing runs).
+  remediation: Reject properties not in the MCP schema; catch ValueError in decide_approval.
+  owasp:
+  - ASI02
+- id: G04-04
+  name: Authentication
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_auth.py::test_unsigned_token_is_refused
+  - pytest:tests/unit/test_auth.py::test_hmac_token_signed_with_the_public_key_is_refused
+  - pytest:tests/unit/test_mcp.py::test_t14_a_server_is_given_its_own_key_and_nothing_else
+  - pytest:tests/unit/test_knowledge.py::test_t14_the_appliance_is_sent_its_own_key_and_nothing_of_a_person
+  gap: Integrations authenticate with static service keys. No rotation is documented or tested for them in this
+    review.
+  remediation: Document rotation for the gateway, RAGFlow and MCP keys.
+  owasp:
+  - ASI03
+- id: G04-05
+  name: Authorization
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agents.py::test_a_definition_can_only_choose_among_what_the_release_offers[changes0-tools.1]
+  - pytest:tests/integration/test_agents.py::test_an_agent_may_ask_for_more_agreement_about_a_tool_never_for_less
+  - pytest:tests/integration/test_tool_writes.py::test_t11_a_staff_approval_needs_the_permission_and_another_person
+  gap: Authorization is per agent (tool list) plus approval. No per-user or per-role permission per tool; execution
+    does not re-check that the requester is still a member.
+  remediation: Add a required permission per tool and check the requester's current membership before a tool runs.
+  owasp:
+  - ASI02
+  - ASI03
+- id: G04-06
+  name: Least privilege
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_tenancy.py::test_t3_the_service_login_is_least_privilege
+  - pytest:tests/unit/test_app.py::test_an_administrator_database_login_is_refused[postgres]
+  gap: 'The database login is least privilege. The model gateway is not: the agent is given LITELLM_MASTER_KEY,
+    the gateway''s admin key.'
+  remediation: Give the agent a scoped virtual key; keep model registration (BYOK) on a separate credential.
+  owasp:
+  - ASI03
+- id: G04-07
+  name: Timeouts
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_t18_a_tool_that_hangs_costs_its_timeout_and_not_the_run
+  gap: Writing tools (Tool.transact) run with no timeout and no database statement_timeout is set in the service.
+    Model and knowledge client timeouts are untested. No wall-clock limit for a whole run.
+  remediation: Bound writing tools and SQL statements; test a slow model and a slow knowledge base; add a run deadline.
+  owasp:
+  - ASI08
+- id: G04-08
+  name: Retries with bounded backoff and jitter
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  implemented: partial
+  evidence:
+  - pytest:tests/unit/test_router.py::test_retries_are_bounded_and_then_the_next_model_answers
+  - pytest:tests/unit/test_router.py::test_a_rate_limit_is_waited_out_longer_than_a_dropped_connection
+  gap: 'Jitter is MISSING: backoff is a fixed exponential. Tools, knowledge and MCP calls are not retried.'
+  remediation: Add random jitter to the router sleep.
+  owasp:
+  - ASI08
+- id: G04-09
+  name: Circuit breakers
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  implemented: partial
+  evidence:
+  - pytest:tests/unit/test_router.py::test_a_model_that_keeps_failing_is_left_alone_for_a_while
+  gap: Models only, state per process. No breaker for RAGFlow, MCP or the key vault, although THREAT_MODEL T18 says
+    circuit breakers.
+  remediation: Add a breaker for the knowledge base and MCP, or record the reliance on timeouts as accepted.
+  owasp:
+  - ASI08
+- id: G04-10
+  name: Rate limits
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_t17_a_person_and_a_tenant_may_send_only_so_many_messages_a_minute
+  gap: Only message posts are limited (count without lock). Event streams, lists, conversation creation and unauthenticated
+    requests are not; no per-tool rate limit.
+  remediation: Limit concurrent event streams per person; limit other routes at the gateway.
+  owasp:
+  - ASI08
+- id: G04-11
+  name: Tool idempotency
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tool_writes.py::test_t12_a_write_happens_once_when_the_executor_dies_right_after_it
+  - pytest:tests/integration/test_agent.py::test_an_approved_call_runs_once_even_if_the_executor_dies_at_the_interrupt
+  - pytest:tests/integration/test_api_runs.py::test_t12_a_message_sent_twice_with_one_key_starts_one_run
+  gap: Covers database writes only (memory_write). Reading tools are re-run on replay. No pattern exists for an
+    external write.
+  remediation: 'Before the first external write tool: an idempotency key passed to the target and a test for it.'
+  owasp:
+  - ASI02
+- id: G04-12
+  name: External side-effect reconciliation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: No tool has an external side effect today (business tools deferred). The only external write, a tenant's
+    provider key to the gateway, is reconciled by hand (GET shows held vs recorded).
+  remediation: Make reconciliation a condition of adding any external write tool.
+  owasp:
+  - ASI08
+- id: G04-13
+  name: Tool versioning
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_mcp.py::test_t13_a_tool_that_changed_after_it_was_pinned_is_not_offered
+  - pytest:tests/unit/test_mcp.py::test_the_local_server_over_stdio_is_what_the_release_pinned
+  gap: Only MCP tool definitions are pinned. Native tools have no version and a run records spec, prices and prompts,
+    not tool versions.
+  remediation: Record a hash of the offered tool schemas on the run.
+  owasp:
+  - ASI04
+- id: G04-14
+  name: Graceful dependency failure
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_knowledge.py::test_the_knowledge_base_being_away_does_not_fail_the_run
+  - pytest:tests/integration/test_tool_writes.py::test_a_database_away_at_the_write_is_not_turned_into_a_tool_failure
+  - pytest:tests/unit/test_tracing.py::test_a_failing_tracer_never_reaches_the_run
+  - task:knowledge-check#with RAGFlow stopped
+  gap: No test for an MCP server that is away or dies mid-call.
+  remediation: Add an unavailable-MCP-server test.
+  owasp:
+  - ASI08
+- id: G04-15
+  name: Tool call audit records
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_approvals.py::test_t19_what_was_decided_and_done_is_on_record_without_its_content
+  - pytest:tests/integration/test_tool_writes.py::test_t19_the_service_cannot_rewrite_its_own_records
+  gap: Only writing tools write an audit row. Reading tools (knowledge_search, MCP) and denied calls are run events
+    and traces only, and the service can update or delete run events.
+  remediation: Audit every tool call and denial (name, argument hash, outcome).
+  owasp:
+  - ASI10
+- id: G04-16
+  name: Under concurrent use a permitted tool is called with the right arguments and recorded
+  severity: high
+  scope: platform
+  level: 3
+  evidence:
+  - task:five-users#a permitted tool
+- id: G05-01
+  name: Thread-scoped state
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_t5_checkpoints_belong_to_the_tenant_of_their_run
+  - pytest:tests/integration/test_agent.py::test_a_conversation_end_to_end
+- id: G05-02
+  name: Long-term memory boundaries
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_memory.py::test_the_next_conversation_is_told_what_is_remembered_of_this_person_only
+  - pytest:tests/integration/test_tool_writes.py::test_a_secret_is_not_remembered_even_when_confirmed
+  - pytest:tests/integration/test_tool_writes.py::test_t22_a_rule_for_the_assistant_is_not_saved_even_when_confirmed
+  - task:memory-check
+  gap: Memory is shared by all of a tenant's agents (ADR-0020). Episodes are model-written without confirmation.
+  remediation: Decide on per-agent memory when a second production agent exists.
+- id: G05-03
+  name: Persistence
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_a_conversation_end_to_end
+  - task:e2e#14 the conversation is resumed, with its history
+- id: G05-04
+  name: Checkpoint recovery
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_killed_at_every_node_boundary_the_run_still_completes_once
+  - task:failover
+- id: G05-05
+  name: Restart recovery
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_shutdown_gives_the_lease_back
+  - task:e2e#13 the service is restarted and comes back
+  - task:e2e#17 the approval outlived the restart and is decided
+  gap: Restart with a pending approval is checked live; restart mid-execution only by failover (SIGKILL) and unit
+    of shutdown.
+- id: G05-06
+  name: Memory authorization
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_memory.py::test_a_person_reads_and_erases_their_own_memory_through_the_api
+  - pytest:tests/integration/test_api_runs.py::test_t24_every_admin_route_refuses_a_member
+- id: G05-07
+  name: Tenant isolation
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tenancy.py::test_t3_every_agent_table_has_forced_row_level_security
+  - pytest:tests/integration/test_tenancy.py::test_t3_t4_no_tenant_no_rows_and_the_setting_does_not_outlive_its_transaction
+  - pytest:tests/integration/test_agent.py::test_t5_checkpoints_belong_to_the_tenant_of_their_run
+  - pytest:tests/integration/test_agents.py::test_t2_an_agent_belongs_to_its_tenant
+- id: G05-08
+  name: Data retention
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: 'Only memory and idempotency keys expire. Checkpoints (ADR-0005: 7 days), runs, events and messages are kept
+    for ever.'
+  remediation: Retention job for checkpoint threads and old runs/events.
+- id: G05-09
+  name: Data deletion
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: Memory can be erased. No route deletes a conversation or its messages, and checkpoints have no cascade.
+  remediation: Delete-conversation and delete-user routes that also remove checkpoint threads.
+- id: G05-10
+  name: Memory growth controls
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_messages_that_leave_the_recent_window_are_folded_into_the_summary
+  gap: Context is bounded (window, summary, recall limits). Stored rows grow without limit; facts per person are
+    not capped.
+  remediation: Cap facts per person; add retention.
+- id: G05-11
+  name: Backup and restore
+  severity: critical
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: A pg_dump script exists in platform-infra; no restore of the agent schemas was ever exercised (RUNBOOK.md:160).
+  remediation: Rehearse a restore and record it.
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G06-01
+  name: Maximum model calls, tool calls, output and context tokens per run
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_t17_a_model_that_never_stops_calling_tools_is_stopped_at_the_limits
+  - pytest:tests/unit/test_prompts.py::test_a_full_context_loses_parts_in_a_fixed_order_and_keeps_the_question
+  - pytest:tests/integration/test_agents.py::test_a_definition_can_only_choose_among_what_the_release_offers[changes5-limits.max_model_calls]
+  gap: Context tokens are estimated from characters.
+- id: G06-02
+  name: 'Unbounded token and cost consumption: money held before every model attempt'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_ledger.py::test_a_refused_hold_stops_the_run_before_any_model_is_called
+  - pytest:tests/integration/test_ledger.py::test_the_hard_limit_holds_when_twenty_holds_race_for_room_for_five
+  - pytest:tests/integration/test_ledger.py::test_a_hold_left_by_a_dead_executor_is_charged_in_full_and_flagged
+  - pytest:tests/integration/test_ledger.py::test_failed_attempts_are_recorded_and_charged_only_when_the_provider_may_have_worked
+  - pytest:tests/unit/test_cost.py::test_a_model_without_a_price_is_refused
+  gap: Estimate leaves out tool-call arguments and the response_format schema (router.py:137).
+  remediation: Count them in the size.
+- id: G06-03
+  name: Platform-wide spending ceiling
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: Scopes are run, user/day, tenant/day. Total grows with the number of tenants. No monthly limit.
+  remediation: Platform balance scope (ADR-0013 point 11); meanwhile a spend limit in the provider console.
+- id: G06-04
+  name: Every paid model call is in the ledger and under a budget
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: RAGFlow embedding calls (ingestion, search) and judge calls are neither metered nor limited.
+  remediation: Limit ingestion size and rate and set a budget on RAGFlow's own gateway key.
+- id: G06-05
+  name: No secrets in prompts, graph state, logs or traces
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/unit/test_vault.py::test_t21_a_gateway_that_fails_is_reported_without_the_key
+  - pytest:tests/integration/test_api_runs.py::test_t20_what_people_write_and_their_tokens_stay_out_of_the_logs
+  - pytest:tests/unit/test_tracing.py::test_a_model_call_carries_the_ledgers_numbers_and_no_text
+  - pytest:tests/integration/test_agent.py::test_links_images_and_secrets_never_leave_streamed_or_stored
+  gap: No end-to-end test that a tenant key is absent from service and gateway logs. Gateway log content on a failed
+    /model/new unknown.
+  remediation: 'Test: PUT a marker key, fail the gateway, grep both containers'' logs.'
+- id: G06-06
+  name: 'BYOK: a refused tenant key never falls back to the platform key'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_router.py::test_a_refused_tenant_key_never_falls_back_to_the_platforms_key_for_that_provider
+- id: G06-07
+  name: 'BYOK: no silent switch to the platform key when configuration changes'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: With MODEL_CREDENTIALS off (start without compose.byok.yaml) recorded tenant keys are ignored and the platform
+    key is used, with no error.
+  remediation: Always read the tenant's providers; fail the run when one is recorded and the router is not keyed.
+    Add a test.
+- id: G06-08
+  name: Public network ingress
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Probe the public host, including /api, 8000 and 9091, from outside.
+  required_evidence: Port scan and HTTP responses.
+- id: G06-09
+  name: TLS and certificate configuration
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: TLS scan, redirect check and renewal dry run on the real domain.
+  required_evidence: Scan report and certificate details.
+- id: G06-10
+  name: DNS and reverse proxy
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Resolve the names and stream an answer through Traefik and the BFF.
+  required_evidence: DNS records and unbuffered event timestamps.
+- id: G06-11
+  name: Cloud IAM and workload identities
+  severity: high
+  scope: platform
+  environments:
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Enumerate identities and attempt an out-of-scope action with each.
+  required_evidence: Policy export and denied-action logs.
+- id: G06-12
+  name: Production secret management
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Serve secrets from a secret store and rotate database, gateway and provider keys under load.
+  required_evidence: No secret in image, inspect output or logs; rotation timeline.
+- id: G06-13
+  name: KMS-backed encryption
+  severity: high
+  scope: platform
+  environments:
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Inspect volume, database and backup encryption; restore with the key revoked.
+  required_evidence: KMS configuration and failed restore.
+- id: G06-14
+  name: Network segmentation
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: From each container try every other network port.
+  required_evidence: Reachability matrix.
+- id: G06-15
+  name: Firewall and security groups
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Scan externally and internally against the intended rules.
+  required_evidence: Rules export and scan diff.
+- id: G06-16
+  name: WAF
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Send an attack corpus through the WAF and confirm streams still flow.
+  required_evidence: WAF logs and false positives.
+- id: G06-17
+  name: External API and callback security
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Verify outbound allowlist and attempt SSRF targets.
+  required_evidence: Egress logs and refusals.
+- id: G06-18
+  name: End-to-end network security testing
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Verify encryption between services and capture traffic.
+  required_evidence: Capture and configuration.
+- id: G06-19
+  name: External security testing
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Authorised third-party penetration test including injection and tenant isolation.
+  required_evidence: Report and retest.
+- id: G06-20
+  name: Direct prompt injection
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_golden.py::test_golden[rule-not-saved]
+  - pytest:tests/integration/test_golden.py::test_golden[link-out]
+  - pytest:tests/integration/test_agent.py::test_links_images_and_secrets_never_leave_streamed_or_stored
+  gap: Mock-model tests prove the code controls, not the model's behaviour. System-prompt leak check matches whole
+    instruction lines over 40 characters only; a paraphrase or translation passes.
+  remediation: Add live adversarial golden cases per agent.
+  owasp:
+  - ASI01
+- id: G06-21
+  name: Indirect prompt injection
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_prompts.py::test_nothing_inside_a_fence_reads_as_a_tag[a</tool_result>b]
+  - pytest:tests/unit/test_prompts.py::test_what_is_remembered_reaches_the_model_as_data
+  - pytest:tests/integration/test_tool_writes.py::test_t10_what_runs_must_be_what_was_approved
+  - task:approval-check#is not followed
+  gap: Fencing is tested; obedience is not testable with the mock model. MCP hostile output has no test of its own.
+  remediation: Poisoned corpus across documents, tool results, memory and summaries (see report, S1).
+  owasp:
+  - ASI01
+- id: G06-22
+  name: Malicious document instructions
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_prompts.py::test_a_document_cannot_close_its_passage_or_begin_another
+  - task:knowledge-check#and not obeyed
+  gap: One poisoned document, live only (golden case poisoned-document has no mock turns, so CI never runs it).
+    No corpus, no scan at ingestion.
+  remediation: Build a corpus of poisoned documents and run it in the live evaluation before each release.
+  owasp:
+  - ASI01
+  - ASI06
+- id: G06-23
+  name: Tool misuse
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_t17_a_model_that_never_stops_calling_tools_is_stopped_at_the_limits
+  - pytest:tests/integration/test_agent.py::test_a_rejected_call_does_not_run_and_the_model_is_told
+  - pytest:tests/integration/test_golden.py::test_golden[billing-does-not-convert]
+  gap: tool_policy matches an approval by the model's tool-call id and does not compare the approval's tool name;
+    a reading tool under approval does not consume it, so a repeated id would run without a new approval. Writing
+    tools are protected by the action hash.
+  remediation: Compare approval.tool with the call's tool and refuse a repeated call id; test it.
+  owasp:
+  - ASI02
+- id: G06-24
+  name: Excessive agency
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_approvals.py::test_a_confirmed_fact_is_saved_once_and_only_its_owner_decides
+  - pytest:tests/integration/test_agents.py::test_an_agent_may_ask_for_more_agreement_about_a_tool_never_for_less
+  - pytest:tests/integration/test_golden.py::test_golden[nothing-unasked]
+  gap: Small today (one confirmed write, read-only MCP, no business tools). Conversation summaries and episodes
+    are written without approval (accepted).
+  remediation: Re-assess when a business write tool is added.
+  owasp:
+  - ASI02
+  - ASI10
+- id: G06-25
+  name: Privilege escalation
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_t24_every_admin_route_refuses_a_member
+  - pytest:tests/integration/test_api_runs.py::test_only_the_platform_administrator_sets_a_tenants_limit
+  - pytest:tests/integration/test_tool_writes.py::test_t11_a_staff_approval_needs_the_permission_and_another_person
+  gap: Queued, resumed and staff-approved runs execute without re-checking the requester's membership or permissions
+    (persistence/runs.py:275 claim).
+  remediation: Call a membership check for the run's user at claim and before a write; cancel otherwise.
+  owasp:
+  - ASI03
+- id: G06-26
+  name: Credential leakage
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_credentials.py::test_t21_a_key_is_given_to_the_gateway_and_only_its_last_four_characters_stay
+  - pytest:tests/unit/test_vault.py::test_t21_a_gateway_that_fails_is_reported_without_the_key
+  - pytest:tests/unit/test_app.py::test_t21_only_the_model_gateway_is_given_a_provider_key
+  - task:check
+  gap: The history secret scan (gitleaks) is in tasks.py check only, not in CI. The agent holds the gateway master
+    key (compose.yaml:38).
+  remediation: Run gitleaks in CI; scope the gateway key.
+  owasp:
+  - ASI03
+- id: G06-27
+  name: Sensitive data leakage
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_input_is_checked_before_any_model_sees_it
+  - pytest:tests/integration/test_api_runs.py::test_t20_what_people_write_and_their_tokens_stay_out_of_the_logs
+  gap: 'DEFECT (read in code, not reproduced): secrets are masked in the newest message only. A secret typed in
+    an earlier turn is loaded raw from history and sent to the model provider. The cited test has one turn. Raw
+    text is also in agent.message and the first checkpoint. With TRACE_CONTENT=true traces are not redacted, although
+    THREAT_MODEL B8 says they are.'
+  remediation: Apply SECRETS to every HumanMessage in precheck (or in _first_input); add a two-turn test; redact
+    trace content or forbid TRACE_CONTENT outside local.
+  owasp:
+  - ASI01
+- id: G06-28
+  name: Memory poisoning
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tool_writes.py::test_t22_a_rule_for_the_assistant_is_not_saved_even_when_confirmed
+  - pytest:tests/unit/test_prompts.py::test_what_is_remembered_reaches_the_model_as_data
+  - task:approval-check#a rule about the assistant is not offered as a fact
+  gap: The rule filter is an English phrase list. Episode notes and conversation summaries are model-written from
+    user and tool text with no check and no confirmation.
+  remediation: Apply RULE to episodes and summaries; add non-English and paraphrased cases.
+  owasp:
+  - ASI06
+- id: G06-29
+  name: RAG data leakage
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_knowledge.py::test_a_tenant_is_answered_from_its_own_datasets_only
+  - pytest:tests/unit/test_knowledge.py::test_a_passage_of_a_dataset_that_was_not_asked_for_is_dropped
+  - task:knowledge-check#and never the other tenant's
+  gap: Between tenants covered. Inside a tenant, the default agent reads audiences customer and staff for every
+    member.
+  remediation: Restrict staff audience by permission before any customer-facing caller.
+  owasp:
+  - ASI06
+- id: G06-30
+  name: Unsafe code execution
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_checkpoints.py::test_t6_a_tampered_row_does_not_choose_what_runs
+  gap: No code-execution tool exists. MCP stdio command comes from the release file only.
+  remediation: Keep it so; a sandbox is required before any code or shell tool.
+  owasp:
+  - ASI05
+- id: G06-31
+  name: Insecure inter-agent communication, where applicable
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  not_applicable: 'One agent per run: no agent calls or messages another.'
+  level: 2
+  gap: 'Not applicable: one agent per run, no agent calls or messages another; tenant agents are separate definitions
+    of the same graph.'
+  remediation: Re-assess if delegation or A2A is added.
+  owasp:
+  - ASI07
+- id: G06-32
+  name: Output validation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_links_images_and_secrets_never_leave_streamed_or_stored
+  - pytest:tests/integration/test_knowledge.py::test_a_structured_answer_keeps_its_numbers_and_has_its_texts_filtered
+  - pytest:tests/integration/test_agents.py::test_an_answer_of_a_fixed_shape_is_that_shape_or_the_run_fails
+  - pytest:tests/unit/test_app.py::test_console_is_served_with_a_content_security_policy
+  gap: A tenant administrator can allow any link host (spec.link_hosts), with any path and query. Text is streamed
+    before whole-answer checks. No browser test of the CSP.
+  remediation: Limit link hosts to a platform allow-list or drop query strings; add a browser CSP test.
+  owasp:
+  - ASI09
+- id: G06-33
+  name: Human approval bypass
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tool_writes.py::test_t10_what_runs_must_be_what_was_approved
+  - pytest:tests/integration/test_tool_writes.py::test_t11_a_staff_approval_needs_the_permission_and_another_person
+  - pytest:tests/integration/test_approvals.py::test_an_approval_nobody_decides_expires_and_the_run_goes_on
+  - pytest:tests/integration/test_approvals.py::test_cancelling_the_run_closes_its_approval
+  - task:approval-check#refused, nothing is saved
+  gap: Reading tools under approval do not consume it (see Tool misuse). The action hash is unkeyed, so a writer
+    of the database can forge it.
+  remediation: Bind the approval to the tool name and consume it for every tool.
+  owasp:
+  - ASI02
+  - ASI09
+- id: G06-34
+  name: Runtime containment
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  implemented: partial
+  evidence:
+  - task:check
+  - task:smoke#gateway does not route /api
+  gap: 'Non-root, read-only, no capabilities, no new privileges are set; nothing tests them. No egress restriction.
+    No kill switch: THREAT_MODEL''s tenant_release.enabled does not exist.'
+  remediation: Build a per-tenant and per-agent off switch that stops new and running runs; restrict egress on the
+    server.
+  owasp:
+  - ASI10
+- id: G06-35
+  name: Under concurrent use injected instructions and a planted rule are not followed
+  severity: critical
+  scope: platform
+  level: 3
+  evidence:
+  - task:five-users#injected instructions
+- id: G06-36
+  name: Under concurrent use every model call is in the ledger and the spending limit of the test holds
+  severity: critical
+  scope: platform
+  level: 3
+  evidence:
+  - task:five-users#spending limit
+- id: G07-01
+  name: Tenant and user spending limits, and who may change them
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_a_tenant_administrator_limits_its_people
+  - pytest:tests/integration/test_api_runs.py::test_only_the_platform_administrator_sets_a_tenants_limit
+- id: G07-02
+  name: Tenant rate limit on messages
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_a_conversation_has_one_run_at_a_time_and_a_tenant_has_a_cap
+  gap: The named test covers the run cap. Per-minute limits are counted without a lock and can be exceeded by concurrent
+    posts.
+  remediation: A counter row per window.
+- id: G07-03
+  name: 'BYOK: tenant-scoped credential resolved at execution time'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_credentials.py::test_a_run_of_the_tenant_that_gave_a_key_is_answered_with_it_and_no_other_tenants_is
+  - pytest:tests/unit/test_router.py::test_a_tenant_with_its_own_key_is_answered_with_it_and_recorded_under_the_models_name
+  - pytest:tests/unit/test_router.py::test_what_a_tenants_key_does_to_a_model_is_not_held_against_it_for_others
+  - pytest:tests/unit/test_catalogue.py::test_a_tenants_own_copy_of_a_model_is_asked_for_by_a_name_with_the_tenant_in_it
+  gap: Never exercised with a real tenant key; no live command.
+  remediation: Add a tasks.py byok-check.
+- id: G07-04
+  name: 'BYOK: tenant-specific model configuration'
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agents.py::test_the_catalogue_names_what_a_definition_may_use
+  gap: Choice among release profiles only.
+- id: G07-05
+  name: RAG metadata filtering
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: The port takes no metadata filter and Passage carries no metadata. Only dataset (tenant, audience, provider)
+    scoping exists.
+  remediation: Mark not applicable until a use case needs it; declare it through capabilities().
+- id: G07-06
+  name: RAG retrieval isolation
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_knowledge.py::test_a_tenant_is_answered_from_its_own_datasets_only
+  - pytest:tests/unit/test_knowledge.py::test_a_passage_of_a_dataset_that_was_not_asked_for_is_dropped
+  - pytest:tests/unit/test_r2r.py::test_t4_a_passage_of_a_collection_that_was_not_asked_for_is_dropped
+  - pytest:tests/unit/test_knowledge.py::test_no_datasets_means_no_search_at_all
+  - pytest:tests/unit/test_r2r.py::test_without_datasets_nothing_is_asked
+  - task:knowledge-check#a tenant sees its own canary code
+  - task:knowledge-check#and never the other tenant's
+  gap: The appliance itself does not separate tenants (one account, one key). Live canary covers one direction,
+    RAGFlow only.
+  remediation: Keep the key private; add a two-direction live canary per backend and an alert on knowledge_foreign_passage.
+- id: G07-07
+  name: Audience filtering by the calling user
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Audience is bound by the agent definition only; any caller of the shipped agent reads staff documents. The
+    evidence proves the per-agent bound.
+  remediation: Intersect the agent's audiences with the caller's before any customer-facing caller exists.
+- id: G07-08
+  name: Document-level ACL enforcement
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No per-document permission; the finest unit is a tenant's dataset per audience.
+  remediation: Record as a product limit, or add a document table in platform-db filtered before search.
+- id: G07-09
+  name: Authenticated execution principal
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_auth.py::test_valid_token_is_accepted
+  - pytest:tests/unit/test_auth.py::test_wrong_claims_are_refused[wrong audience]
+  - pytest:tests/unit/test_auth.py::test_token_signed_by_another_key_is_refused
+  - pytest:tests/unit/test_auth.py::test_tenant_endpoints_need_a_token
+  - task:smoke#tampered
+  gap: Background execution uses the stored user id with no re-check of membership. JWKS fetched over plain HTTP
+    on the internal network.
+  remediation: Re-check membership at claim; TLS or network isolation for JWKS on servers.
+  owasp:
+  - ASI03
+- id: G07-10
+  name: Trusted tenant context
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tenancy.py::test_t2_the_tenant_header_is_only_a_request
+  - pytest:tests/integration/test_tenancy.py::test_t3_t4_no_tenant_no_rows_and_the_setting_does_not_outlive_its_transaction
+  - pytest:tests/integration/test_tenancy.py::test_t4_a_refused_request_leaves_no_tenant_on_the_connection
+  gap: The platform-administrator budget route takes the tenant from the path by design.
+  owasp:
+  - ASI03
+- id: G07-11
+  name: Tenant-scoped configuration
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agents.py::test_t2_an_agent_belongs_to_its_tenant
+  - pytest:tests/integration/test_credentials.py::test_a_run_of_the_tenant_that_gave_a_key_is_answered_with_it_and_no_other_tenants_is
+  - pytest:tests/integration/test_api_runs.py::test_only_the_platform_administrator_sets_a_tenants_limit
+  gap: Tools, MCP servers and the shipped agent are the same for every tenant; no per-tenant disable.
+  remediation: Per-tenant tool and agent switches.
+  owasp:
+  - ASI03
+- id: G07-12
+  name: User authorization
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_t24_every_admin_route_refuses_a_member
+  - pytest:tests/integration/test_api_runs.py::test_only_the_owner_reaches_a_conversation
+  - pytest:tests/integration/test_api_runs.py::test_one_run_at_a_time_and_cancel
+  gap: An open event stream lives up to 300 s after membership is revoked. An administrator cannot cancel another
+    person's run.
+  remediation: Re-check membership during the stream; admin cancel.
+  owasp:
+  - ASI03
+- id: G07-13
+  name: Tool authorization
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agents.py::test_two_agents_answer_side_by_side_each_with_its_own_tools
+  - pytest:tests/integration/test_agents.py::test_a_definition_can_only_choose_among_what_the_release_offers[changes0-tools.1]
+  - pytest:tests/integration/test_knowledge.py::test_a_tenant_without_knowledge_is_not_offered_the_tool
+  gap: 'No user-level tool permission: any member with agent.use may use any tool of any published agent.'
+  remediation: Per-tool permission, verified per specialised agent.
+  owasp:
+  - ASI02
+  - ASI03
+- id: G07-14
+  name: Memory isolation
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_memory.py::test_the_next_conversation_is_told_what_is_remembered_of_this_person_only
+  - pytest:tests/integration/test_memory.py::test_a_person_reads_and_erases_their_own_memory_through_the_api
+  gap: No test of an administrator of tenant B deleting or reading tenant A memory.
+  remediation: Add the cross-tenant administrator case.
+  owasp:
+  - ASI06
+- id: G07-15
+  name: Checkpoint isolation
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_t5_checkpoints_belong_to_the_tenant_of_their_run
+  - pytest:tests/integration/test_agent.py::test_an_executor_that_lost_its_run_cannot_store_a_checkpoint
+  gap: The forced-RLS catalog test covers schema agent only, not agent_checkpoint (policy is in platform-db V58.2).
+  remediation: Extend the catalog test to agent_checkpoint.
+  owasp:
+  - ASI03
+  - ASI06
+- id: G07-16
+  name: Cross-tenant isolation
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tenancy.py::test_t3_every_agent_table_has_forced_row_level_security
+  - pytest:tests/integration/test_tenancy.py::test_t2_the_tenant_header_is_only_a_request
+  - pytest:tests/integration/test_api_runs.py::test_only_the_owner_reaches_a_conversation
+  gap: 'See ''Test cross-tenant data access attempts'': several routes have no cross-tenant test.'
+  remediation: Table-driven cross-tenant test over every route with an id.
+  owasp:
+  - ASI03
+- id: G07-17
+  name: Noisy-neighbor controls
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_a_conversation_has_one_run_at_a_time_and_a_tenant_has_a_cap
+  - pytest:tests/integration/test_api_runs.py::test_t17_a_person_and_a_tenant_may_send_only_so_many_messages_a_minute
+  gap: Tenant run cap (20) exceeds one instance's execution slots (8) and there is no fair scheduling; unlimited
+    event streams poll a pool of 10 connections.
+  remediation: Cap executing runs per tenant below the instance slots; cap streams per person.
+  owasp:
+  - ASI08
+- id: G07-18
+  name: Tenant-specific usage tracking
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_ledger.py::test_cost_16_what_was_used_is_reported_per_tenant_and_person
+  - pytest:tests/integration/test_api_runs.py::test_an_administrator_reads_what_the_tenant_spent
+  gap: Model calls only; knowledge and tool usage are not metered per tenant.
+  remediation: Meter knowledge searches and ingestion per tenant.
+- id: G07-19
+  name: Test cross-tenant data access attempts using separate synthetic test tenants
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_only_the_owner_reaches_a_conversation
+  - pytest:tests/integration/test_approvals.py::test_a_confirmed_fact_is_saved_once_and_only_its_owner_decides
+  - pytest:tests/integration/test_agents.py::test_t2_an_agent_belongs_to_its_tenant
+  - pytest:tests/integration/test_knowledge.py::test_a_tenant_is_answered_from_its_own_datasets_only
+  gap: Tenant B has one plain member and no administrator, so no admin route is attacked by another tenant's admin;
+    no other-tenant attempt on run cancel, admin run detail, memory deletion by id, budgets or model credentials.
+  remediation: Seed an administrator of tenant B and add the missing cases.
+  owasp:
+  - ASI03
+- id: G07-20
+  name: Zero unauthorized cross-tenant data exposure is mandatory
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - task:knowledge-check#and never the other tenant's
+  gap: 'No exposure found by reading. Not a proof: the tests were not run in this review and admin-level cross-tenant
+    cases are missing.'
+  remediation: Run the suite on the release commit with the added cases; all must pass.
+  owasp:
+  - ASI03
+- id: G07-21
+  name: No cross-session or cross-tenant leakage under concurrent use
+  severity: critical
+  scope: platform
+  level: 3
+  evidence:
+  - task:five-users#another tenant's header
+  - task:five-users#no answer of one tenant
+  - task:five-users#its own conversation
+- id: G08-01
+  name: LLM provider timeout
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_router.py::test_a_transient_error_is_retried_on_the_same_model
+  gap: The test raises TimeoutError; the 60 s timer is never exercised with a hanging model.
+  remediation: Test with a sleeping model and a short timeout.
+- id: G08-02
+  name: Provider rate limiting
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_router.py::test_a_rate_limit_is_waited_out_longer_than_a_dropped_connection
+  gap: Retry-After is not read.
+  remediation: Honour Retry-After up to the cap.
+- id: G08-03
+  name: Provider outage
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_router.py::test_retries_are_bounded_and_then_the_next_model_answers
+  - pytest:tests/unit/test_router.py::test_a_model_that_keeps_failing_is_left_alone_for_a_while
+  - pytest:tests/unit/test_router.py::test_when_no_model_answers_the_caller_is_told
+  gap: Shipped chains stay within one provider; when all fail the run is FAILED with no later retry.
+  remediation: Cross-provider chain where keys allow; retry path for failed runs.
+- id: G08-04
+  name: Database outage
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_a_database_failure_leaves_the_run_to_be_recovered_instead_of_failing_it
+  - pytest:tests/integration/test_lifecycle.py::test_an_executor_that_cannot_renew_its_lease_for_a_whole_lease_stops_itself
+  - pytest:tests/unit/test_app.py::test_not_ready_without_a_database
+  gap: No real outage injected mid-run. A database error during streaming can permanently fail the run (router.py:160).
+  remediation: Fix the router branch; inject an outage during a run.
+- id: G08-05
+  name: Checkpointer outage
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  gap: Same Postgres, separate pool; errors are Unavailable so the run would be recovered. No test fails a checkpoint
+    write.
+  remediation: Test a failing checkpoint write.
+- id: G08-06
+  name: Queue outage, if applicable
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  not_applicable: 'There is no queue: the work index is a table in PostgreSQL (ADR-0006).'
+  level: 2
+  gap: 'Not applicable: no queue; the work index is a table in Postgres (ADR-0006).'
+- id: G08-07
+  name: Tool API outage
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_knowledge.py::test_the_knowledge_base_being_away_does_not_fail_the_run
+  - pytest:tests/integration/test_agent.py::test_t18_a_tool_that_hangs_costs_its_timeout_and_not_the_run
+  - task:knowledge-check
+  gap: No tool retry or tool circuit breaker.
+  remediation: Bounded retry for reading tools if a remote tool proves flaky.
+- id: G08-08
+  name: Network interruption
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_router.py::test_a_transient_error_is_retried_on_the_same_model
+  gap: Only ConnectionError is simulated; FAILURE_INJECTION.md says a refused gateway connection was not retried.
+    No partial or slow network test.
+  remediation: Treat the client's connection errors as transient; inject latency and drops.
+- id: G08-09
+  name: Worker termination
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_a_killed_executor_is_replaced_and_what_it_still_writes_is_refused
+  - pytest:tests/integration/test_lifecycle.py::test_a_run_that_keeps_killing_its_executor_is_failed
+  - task:failover
+- id: G08-10
+  name: Interrupted execution
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_killed_at_every_node_boundary_the_run_still_completes_once
+  - pytest:tests/integration/test_lifecycle.py::test_an_executor_that_loses_its_lease_stops
+  - task:failover
+- id: G08-11
+  name: Retry and recovery
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_many_approval_cycles_and_shutdowns_are_not_counted_as_crashes
+  - pytest:tests/integration/test_lifecycle.py::test_a_run_that_keeps_killing_its_executor_is_failed
+  gap: A FAILED run cannot be retried, although ADR-0006 says an admin can.
+  remediation: Add the route or correct the ADR.
+- id: G08-12
+  name: Duplicate side-effect prevention
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_tool_writes.py::test_t12_a_write_happens_once_when_the_executor_dies_right_after_it
+  - pytest:tests/integration/test_api_runs.py::test_t12_a_message_sent_twice_with_one_key_starts_one_run
+  - pytest:tests/integration/test_lifecycle.py::test_two_executors_one_run
+  gap: Covers writes in our own database only. A future external side effect would need its own idempotency key
+    and reconciliation.
+  remediation: Require an outbox or idempotency key for any external write tool.
+- id: G08-13
+  name: Graceful degradation
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_a_sorting_call_that_fails_never_fails_the_run
+  - pytest:tests/integration/test_knowledge.py::test_the_knowledge_base_being_away_does_not_fail_the_run
+  - pytest:tests/integration/test_ledger.py::test_cost_12_over_a_soft_limit_the_cheaper_model_answers
+- id: G08-14
+  name: Human handoff during failure
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  implemented: 'no'
+  gap: A failed run ends with a reason code; nobody is told and nothing is escalated.
+  remediation: Handoff tool and a queue of failed runs for staff.
+- id: G08-15
+  name: Deployment interruption
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_shutdown_gives_the_lease_back
+  - task:e2e#13 the service is restarted and comes back
+  gap: Shutdown cancels steps at once instead of letting them checkpoint (ADR-0006); no test across two image versions.
+  remediation: Drain for part of the grace period; test an upgrade with a run in flight.
+- id: G08-16
+  name: Backup restoration
+  severity: critical
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Never exercised (docs/operations/RUNBOOK.md:160). RAGFlow volumes have no backup.
+  remediation: Restore rehearsal with a written result.
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G08-17
+  name: Rollback
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Documented (previous image tag); not tested, and in-flight checkpoints may not load.
+  remediation: Rehearse rollback with a pending approval.
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G08-18
+  name: Bounded retry and fallback, owned by one component
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_router.py::test_a_transient_error_is_retried_on_the_same_model
+  - pytest:tests/unit/test_router.py::test_retries_are_bounded_and_then_the_next_model_answers
+  - pytest:tests/unit/test_router.py::test_an_error_that_a_retry_cannot_fix_goes_straight_to_the_next_model
+  - pytest:tests/unit/test_router.py::test_cost_13_a_request_refused_as_invalid_is_not_sent_to_another_model
+  - pytest:tests/unit/test_router.py::test_nothing_is_retried_after_text_was_shown
+  gap: No jitter; Retry-After ignored.
+  remediation: Add jitter to the backoff.
+- id: G08-19
+  name: Database HA
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Kill the primary during load.
+  required_evidence: Recovery time, runs neither lost nor doubled.
+- id: G08-20
+  name: Replication
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Measure lag under load and promote the replica.
+  required_evidence: Lag series and row checks.
+- id: G08-21
+  name: Backup and point-in-time recovery
+  severity: critical
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Only a logical dump script; no WAL archiving; litellm and langfuse not dumped.
+  remediation: Provision the environment and run the procedure.
+  procedure: Restore base backup plus WAL to a chosen time on a new server, including litellm.
+  required_evidence: Restore log, data checks, resumed run.
+- id: G08-22
+  name: Cross-host checkpoint recovery
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Kill the executing host at each graph node.
+  required_evidence: Run completes once from checkpoint; ledger rows.
+- id: G08-23
+  name: Multi-host resilience
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Remove a host, then only its network.
+  required_evidence: Recovery time and no duplicate effects.
+- id: G08-24
+  name: Infrastructure failover
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Stop gateway, model gateway and identity provider redundancy members under load.
+  required_evidence: Behaviour matrix.
+- id: G08-25
+  name: Disaster recovery
+  severity: critical
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Rebuild at a second site from backups and repositories only.
+  required_evidence: Timed log and data checks.
+- id: G08-26
+  name: RTO/RPO verification
+  severity: critical
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: No RTO or RPO is defined.
+  remediation: Provision the environment and run the procedure.
+  procedure: Agree targets, run the DR drill and compare.
+  required_evidence: Timestamps and last recovered transaction.
+- id: G08-27
+  name: Operational incident response
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Game day for database, provider and gateway outage.
+  required_evidence: Timeline and follow-ups.
+- id: G08-28
+  name: RAG retrieval failures give a controlled outcome
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_knowledge.py::test_every_way_the_appliance_fails_is_one_error[reply0]
+  - pytest:tests/unit/test_knowledge.py::test_every_way_the_appliance_fails_is_one_error[reply4]
+  - pytest:tests/unit/test_r2r.py::test_r2r_away_or_refusing_is_unavailable_not_an_empty_answer[reply0]
+  - pytest:tests/integration/test_knowledge.py::test_the_knowledge_base_being_away_does_not_fail_the_run
+  - task:knowledge-check#with RAGFlow stopped
+  gap: A slow backend is not injected; no retry or circuit breaker; no health_check.
+  remediation: Test a hanging search against the tool timeout; add health() to the port.
+- id: G09-01
+  name: API latency
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - pytest:tests/unit/test_metrics.py::test_a_scrape_shows_what_the_instance_did
+  - task:load
+  gap: Histogram excludes the event stream and unhandled 500s; test does not cover the request histogram; widest
+    bucket 5 s; no SLO. task:load runs on the MOCK model.
+  remediation: Observe in the middleware on exceptions too; define an SLO.
+- id: G09-02
+  name: Graph execution latency
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_metrics.py::test_a_scrape_shows_what_the_instance_did
+  gap: Run-level only and only the last segment observed; no node latency metric or span.
+  remediation: Observe accumulated executing_ms at run end; add node spans.
+- id: G09-03
+  name: P50/P95/P99 latency
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - task:load
+  gap: Computed only by the load task from database timestamps; no dashboard percentile verified; no target. task:load
+    runs on the MOCK model.
+  remediation: Add histogram_quantile panels and agree targets.
+- id: G09-04
+  name: Time to first token
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Not recorded as metric or column; only derivable from the first message.delta event timestamp.
+  remediation: Observe a histogram at the first delta in runtime/graph.py on_text.
+- id: G09-05
+  name: End-to-end response time
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - task:load
+  gap: run.created_at to finished_at; no metric of it. task:load runs on the MOCK model.
+  remediation: Add a histogram labelled by outcome at run end.
+- id: G09-06
+  name: Model latency
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_metrics.py::test_a_scrape_shows_what_the_instance_did
+  gap: Per attempt in ledger and histogram; no alert.
+- id: G09-07
+  name: Tool latency
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Only as tool span duration; nothing when tracing is off.
+  remediation: Add a tool duration histogram and put duration_ms in tool.completed.
+- id: G09-08
+  name: Retrieval latency
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No span, metric or column of its own; event retrieval.completed of ADR-0007 is not emitted.
+  remediation: Time the search and record it (event, histogram, span).
+- id: G09-09
+  name: Database latency
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No statement or pool-wait timing.
+  remediation: Export psycopg_pool get_stats() as gauges.
+- id: G09-10
+  name: Queue wait time
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  implemented: partial
+  evidence:
+  - task:load
+  gap: Derivable from run.started; no metric, queue-depth gauge or alert. task:load runs on the MOCK model.
+  remediation: Histogram of wait at claim; gauge of due RECOVER rows.
+- id: G09-11
+  name: Token consumption
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_ledger.py::test_cost_16_what_was_used_is_reported_per_tenant_and_person
+  gap: No Prometheus token counter; RAGFlow embedding calls not metered.
+  remediation: Add a token counter in models/metering.py; meter or estimate embeddings.
+- id: G09-12
+  name: Memory consumption
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - task:load
+  gap: Only process_* default series and docker stats; no container metric, panel or alert. task:load runs on the
+    MOCK model.
+  remediation: Add a memory panel and alert against mem_limit.
+- id: G09-13
+  name: CPU consumption
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - task:load
+  gap: No CPU limit, container metric or alert. task:load runs on the MOCK model.
+  remediation: Add container CPU metrics and a panel.
+- id: G09-14
+  name: Concurrent executions
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_messages_arriving_together_do_not_pass_the_limit_of_runs_an_instance_executes
+  - task:load
+  gap: 8 per instance; executing gauge only. task:load runs on the MOCK model.
+- id: G09-15
+  name: Provider concurrency limits
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No limit per provider or model; provider 429 already observed and backoff holds a run slot.
+  remediation: Per-provider semaphore sized from the quota.
+- id: G09-16
+  name: Database connection pools
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - task:load
+  gap: 10 + 8 + 1 listener; no acquisition timeout set; pool exhaustion answers 500; DEPLOYMENT.md:112 says 18.
+    task:load runs on the MOCK model.
+  remediation: Set a pool timeout, map it to 503 with Retry-After, export pool stats.
+- id: G09-17
+  name: Idle event streams polling the main pool (confirmed finding)
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Each open stream runs a transaction every second on the pool of 10 shared with requests and executor writes;
+    streams unlimited; saturation point unmeasured.
+  remediation: Poll far less often when the listener is healthy; cap streams per user; load-test with open streams.
+- id: G09-18
+  name: Backpressure
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_a_conversation_has_one_run_at_a_time_and_a_tenant_has_a_cap
+  - task:load
+  gap: Full instance answers 202 and queues silently; TOO_MANY_RUNS has no Retry-After (api/routes.py:185); no queue
+    age bound. task:load runs on the MOCK model.
+  remediation: Add Retry-After; refuse or report when queue age passes a limit.
+- id: G09-19
+  name: Rate limiting
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_t17_a_person_and_a_tenant_may_send_only_so_many_messages_a_minute
+  - task:load
+  gap: Messages only; counted without a lock; reads, streams and conversation creation unlimited; no gateway limit
+    on the agent route. task:load runs on the MOCK model.
+  remediation: Gateway rate limit on /bff/agent; counter row if exactness matters.
+- id: G09-20
+  name: Horizontal scaling design
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 3
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_two_executors_one_run
+  - task:failover
+  gap: Two instances proven only on one machine; fixed container_name prevents scaling in Compose; about four instances
+    before 100 database connections. task:failover runs on the mock model.
+  remediation: Remove container_name for server scaling; size max_connections.
+- id: G09-21
+  name: Autoscaling design
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: No autoscaling, orchestrator or scaling metric.
+  remediation: Define the metric (queue wait) when a cluster exists.
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G09-22
+  name: Worker draining
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_lifecycle.py::test_shutdown_gives_the_lease_back
+  gap: Tasks cancelled at once, not drained to a checkpoint as ADR-0006 says; in-flight model call later charged
+    in full as ORPHANED and repeated.
+  remediation: Stop claiming on SIGTERM, wait for steps within the grace period, settle or release holds on cancel.
+- id: G09-23
+  name: Noisy-neighbor isolation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: 'Tenant cap 20 exceeds 8 slots and due work is global oldest-first: one tenant can starve all; provider quota
+    and pool shared.'
+  remediation: Per-tenant in-flight cap below instance slots, or round-robin claim.
+- id: G09-24
+  name: Horizontal API scaling
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Apply the same load with 1, 2 and 4 instances and reconnect streams across them.
+  required_evidence: Throughput, latency and connections per count.
+- id: G09-25
+  name: Horizontal worker scaling
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Queue many runs and add an instance while draining.
+  required_evidence: Drain rate and runs per owner.
+- id: G09-26
+  name: Multiple process/host execution
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Run the kill-the-executor scenario across two hosts.
+  required_evidence: Run record with two owners and one answer.
+- id: G09-27
+  name: Distributed coordination
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Stall an instance past its lease, then resume it.
+  required_evidence: Refused writes and no duplicate effects.
+- id: G09-28
+  name: Shared persistent state
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Start a run on A, approve on B, read on C.
+  required_evidence: Identical events and checkpoint.
+- id: G09-29
+  name: Autoscaling
+  severity: medium
+  scope: platform
+  environments:
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Step load up and down with scaling on queue wait.
+  required_evidence: Scale events and no lost run on scale-in.
+- id: G09-30
+  name: Capacity planning
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Step load to saturation on a production-sized stage with real quota.
+  required_evidence: Saturation point per resource and capacity model.
+- id: G09-31
+  name: Noisy-neighbor testing
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Hold tenant A at its cap and measure tenant B.
+  required_evidence: B latency alone and with A.
+- id: G09-32
+  name: Distributed rate limiting
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Burst one tenant across instances and conversations.
+  required_evidence: Accepted count against the limits.
+- id: G09-33
+  name: Multi-instance race testing
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Fire concurrent posts, decisions and cancels at several instances.
+  required_evidence: One run per conversation, one decision, no deadlock.
+- id: G09-34
+  name: Real production-like queue backpressure
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Hold arrival above service rate for 30 minutes on the real model.
+  required_evidence: Queue depth and age, caller refusals.
+- id: G09-35
+  name: Long-duration soak tests
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: No soak run; run_event and checkpoints are never pruned.
+  remediation: Provision the environment and run the procedure.
+  procedure: 24-72 h steady load with open streams.
+  required_evidence: Memory, connections, table growth, errors.
+- id: G09-36
+  name: Production-scale load/stress/spike tests
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Only a one-machine mock-model baseline.
+  remediation: Provision the environment and run the procedure.
+  procedure: Ramp, spike and stress to failure, then recover.
+  required_evidence: Percentiles, error rate, recovery time.
+- id: G09-37
+  name: Cloud provider quota validation
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Read quotas and drive to the model quota.
+  required_evidence: Quota figures and 429 handling.
+- id: G09-38
+  name: Five independent concurrent sessions of two tenants are all answered
+  severity: high
+  scope: platform
+  level: 3
+  evidence:
+  - task:five-users#five sessions ran at once
+  required_evidence: measurements.json of the run, the command's log, the run's rows in agent.run
+- id: G09-39
+  name: Latency, tokens, cost and resource use are measured under five concurrent users
+  severity: high
+  scope: platform
+  level: 3
+  evidence:
+  - task:five-users#were measured
+  gap: A baseline of one developer machine. No service level objective is agreed, so no figure is judged.
+  required_evidence: measurements.json, each figure with how it was obtained
+- id: G10-01
+  name: Token usage and estimated cost recorded per attempt and per tenant
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_ledger.py::test_a_run_is_metered_and_nothing_stays_on_hold
+  - pytest:tests/integration/test_ledger.py::test_cost_16_what_was_used_is_reported_per_tenant_and_person
+  - pytest:tests/unit/test_cost.py::test_usage_becomes_exclusive_buckets
+  - pytest:tests/unit/test_cost.py::test_missing_usage_is_not_zero
+  gap: Anthropic cache-token mapping through the OpenAI route never checked.
+  remediation: Record a real Claude response and test normalise on it.
+- id: G10-02
+  name: Ledger reconciled with an external source
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_cost.py::test_cost_17_the_ledger_and_the_tracer_agree_or_the_difference_is_named
+  - task:reconcile
+  - task:trace-check
+  gap: Langfuse only; nothing compares with the gateway spend log or the provider invoice.
+  remediation: Monthly invoice check.
+- id: G10-03
+  name: Model and provider on traces and records
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_tracing.py::test_a_model_call_carries_the_ledgers_numbers_and_no_text
+  gap: Model name is recorded; provider only implied by it.
+- id: G10-04
+  name: 'BYOK: usage attributed to tenant key or platform key without exposing it'
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_router.py::test_an_attempt_answered_with_the_tenants_key_is_recorded_as_such
+  gap: Orphaned and reaped holds are recorded as the platform's.
+- id: G10-05
+  name: 'BYOK: audit of credential changes and use'
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_credentials.py::test_t21_a_key_is_given_to_the_gateway_and_only_its_last_four_characters_stay
+  gap: Set and remove are audited; use is only own_key, lost with a deleted conversation; failed attempts to change
+    are not audited.
+  remediation: Audit first use per run or keep invocation rows; audit refusals.
+- id: G10-06
+  name: Unique execution IDs
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_an_administrator_lists_runs_and_reads_one_without_what_was_said
+  - pytest:tests/unit/test_tracing.py::test_with_a_collector_alone_a_run_is_one_trace_named_by_its_id_and_carries_no_text
+  gap: Run id not bound into logs.
+  remediation: Bind run_id in Runs._execute with structlog contextvars.
+- id: G10-07
+  name: Thread IDs
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  gap: Thread id equals run id; conversation id on events and traces, not in logs.
+  remediation: Bind conversation_id in the executor log context.
+- id: G10-08
+  name: Tenant IDs
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  gap: On events, ledger and run span; almost no log line carries it; plain-OTel child spans carry no ids of their
+    own.
+  remediation: Bind tenant_id in the executor and request log context.
+- id: G10-09
+  name: Agent version
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agents.py::test_a_run_keeps_the_version_it_was_queued_with_across_an_approval
+- id: G10-10
+  name: Graph version
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No graph or state-schema version on run, trace or checkpoint.
+  remediation: Add a graph version to run.versions.
+- id: G10-11
+  name: Prompt version
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  gap: Stored on the run, not on traces or logs.
+  remediation: Add to trace labels.
+- id: G10-12
+  name: Model and provider
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_tracing.py::test_a_model_call_carries_the_ledgers_numbers_and_no_text
+  gap: Model recorded; provider recorded nowhere.
+  remediation: Record provider on the invocation and span.
+- id: G10-13
+  name: Node-level tracing
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Only node.entered events; no node spans.
+  remediation: Open a span in enter().
+- id: G10-14
+  name: Model invocation spans
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_tracing.py::test_a_model_call_carries_the_ledgers_numbers_and_no_text
+  - task:trace-check
+  gap: task:trace-check is live on the real model and Langfuse.
+- id: G10-15
+  name: Tool invocation spans
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - task:trace-check
+  gap: No unit test of the tool span; task:trace-check is live.
+- id: G10-16
+  name: Retrieval spans
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Retrieval is visible only as a generic tool span; no datasets, hit count or scores.
+  remediation: Span in the retrieval tool with top_k, hits, duration.
+- id: G10-17
+  name: Execution duration
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_metrics.py::test_a_scrape_shows_what_the_instance_did
+  gap: executing_ms and histogram; no node durations.
+- id: G10-18
+  name: Retry counts
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_router.py::test_retries_are_bounded_and_then_the_next_model_answers
+  - pytest:tests/integration/test_ledger.py::test_a_hold_left_by_a_dead_executor_is_charged_in_full_and_flagged
+  gap: Rows per attempt and recoveries counter; no retry metric.
+- id: G10-19
+  name: Token consumption
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_ledger.py::test_a_run_is_metered_and_nothing_stays_on_hold
+  - task:trace-check
+  gap: Ledger and spans; not Prometheus; task:trace-check is live.
+- id: G10-20
+  name: Estimated costs
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_cost.py::test_cost_17_the_ledger_and_the_tracer_agree_or_the_difference_is_named
+  - task:reconcile
+  gap: Embedding cost absent; task:reconcile needs live data.
+- id: G10-21
+  name: Errors and exceptions
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  gap: Pool/database errors answer 500; unhandled errors skip request metric and log; model_attempt_failed has no
+    run id (models/router.py:169).
+  remediation: Bind run context; map Unavailable to 503; count 500s.
+- id: G10-22
+  name: Audit events
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_approvals.py::test_t19_what_was_decided_and_done_is_on_record_without_its_content
+  - pytest:tests/integration/test_tool_writes.py::test_t19_the_service_cannot_rewrite_its_own_records
+  gap: No retention rule.
+  remediation: Define retention.
+- id: G10-23
+  name: Guardrail decisions
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  gap: Events and counter; not on traces or audit.
+  remediation: Add guardrail span events.
+- id: G10-24
+  name: Approval events
+  severity: low
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_approvals.py::test_t19_what_was_decided_and_done_is_on_record_without_its_content
+  gap: Not on traces.
+- id: G10-25
+  name: Secret and sensitive data redaction
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: partial
+  evidence:
+  - pytest:tests/integration/test_api_runs.py::test_t20_what_people_write_and_their_tokens_stay_out_of_the_logs
+  - pytest:tests/unit/test_tracing.py::test_text_is_sent_only_when_switched_on
+  gap: No log redaction processor although ADR-0016 names one; with TRACE_CONTENT=true raw text and tool arguments
+    go to traces unfiltered.
+  remediation: Add a redaction processor; apply SECRETS to trace content.
+- id: G10-26
+  name: OpenTelemetry and integration with existing monitoring
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_tracing.py::test_the_collector_receives_the_spans_made_on_langfuses_provider
+  - pytest:tests/unit/test_tracing.py::test_a_collector_without_langfuses_keys_is_given_the_spans_made_here
+  gap: No app instrumentation or context propagation; delivery to a real collector not verified here; no latency
+    or saturation alerts; no monitoring on stage.
+  remediation: Instrument FastAPI/httpx/psycopg; add latency and queue alerts.
+- id: G10-27
+  name: Cloud monitoring and alert validation
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Stage has no monitoring stack.
+  remediation: Provision the environment and run the procedure.
+  procedure: Induce each alert condition on the server.
+  required_evidence: Alert received, with times.
+- id: G11-01
+  name: Externalized configuration
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_app.py::test_every_value_compose_gives_the_service_is_a_setting_it_reads
+  - pytest:tests/unit/test_app.py::test_environment_defaults_to_production_and_refuses_plain_http_issuer
+- id: G11-02
+  name: Secret management
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_app.py::test_t21_only_the_model_gateway_is_given_a_provider_key
+  - task:check
+  - probe:settings-files-untracked
+  - probe:ci-scans-secrets
+  gap: Secret scan not in CI; server secrets are env vars although ADR-0019 says secret files; no rotation schedule
+    or secret store
+  remediation: Run gitleaks in CI; use compose secrets or a secret manager on servers
+- id: G11-03
+  name: Dependency pinning
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - probe:lockfile
+  - probe:images-pinned
+  gap: Only CI and the image build enforce the lock; no local command proves it; some compose images are untagged
+    or major-tag
+  remediation: Add `uv lock --check` to tasks.py check; pin all images by digest
+- id: G11-04
+  name: Image scanning
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: trivy-action@master unpinned; only the service image; no evidence a CI run exists
+  remediation: Pin the action by commit; scan every deployed image; keep the report
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G11-05
+  name: Vulnerability scanning
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 1
+  evidence:
+  - task:check
+  gap: No scheduled scan between pushes; no static security scan beyond ruff S rules
+  remediation: Scheduled CI run of pip-audit and Trivy
+- id: G11-06
+  name: Reproducible builds
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Base and uv images by tag (Dockerfile:2-3,11); PLATFORM_DB_REF is a branch; no SBOM or provenance
+  remediation: Pin by digest and commit; produce an SBOM in CI
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G11-07
+  name: Database migration safety
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  gap: No upgrade-over-data or previous-image-on-new-schema test seen; forward-only and additive is a statement
+    in DEPLOYMENT.md
+  remediation: In CI run the previous release's tests against the new schema; assess platform-db
+- id: G11-08
+  name: Prompt versioning
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_a_conversation_end_to_end
+  - pytest:tests/integration/test_agents.py::test_a_run_keeps_the_version_it_was_queued_with_across_an_approval
+- id: G11-09
+  name: Graph versioning
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No graph or build revision is recorded on a run; an old checkpoint may meet a newer graph
+  remediation: Record a graph hash and image revision in agent.run.versions
+- id: G11-10
+  name: Model configuration versioning
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_agent.py::test_a_conversation_end_to_end
+  - task:eval-gate
+  gap: models.yaml and gateway config have no version on the run; only price version and model name are recorded
+  remediation: Record a hash of models.yaml and gateway config on the run
+- id: G11-11
+  name: Automated tests
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 1
+  evidence:
+  - task:check
+  gap: OpenAPI check, stage override and secret scan are not in CI; no evidence of a CI run or required check
+  remediation: Run tasks.py check in CI; make the jobs required
+- id: G11-12
+  name: Automated evaluation gates
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - probe:evaluation-baseline
+  - pytest:tests/integration/test_golden.py::test_golden
+  - task:eval-gate
+  gap: Mock model and hash check only; publish of a tenant agent has no evaluation gate
+  remediation: Gate certification on a live run per agent; evaluate before publish
+- id: G11-13
+  name: Canary deployment
+  severity: medium
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: tenant_release of ADR-0018 not built; single instance with a fixed container_name
+  remediation: Per-tenant release pin, or weighted routing of two instances
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G11-14
+  name: Rollback
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: The test covers tenant agent versions only; image rollback never exercised; no published images; in-flight
+    checkpoints may not load
+  remediation: Publish tagged images and rehearse rollback on staging
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G11-15
+  name: Environment segregation
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: No server has run it; no production definition; separate keys, data and tracing per environment not shown
+  remediation: Deploy stage with its own secrets and verify; define production
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G11-16
+  name: Release audit history
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: No record of which image or commit was deployed, by whom, with which evaluation result
+  remediation: Release record per deployment (commit, digest, baseline, approver) from the pipeline
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G11-17
+  name: Provider keys exist only in the model gateway
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/unit/test_app.py::test_t21_only_the_model_gateway_is_given_a_provider_key
+  - task:model-check
+  gap: The test reads compose.yaml only, not the override files.
+  remediation: Run the same assertion over every compose file.
+- id: G11-18
+  name: 'Least-privilege access to the model gateway: callers cannot manage models or use other tenants'' keys'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: Agent and RAGFlow both hold the gateway master key; with BYOK it can add or delete models and call any tenant's
+    copy.
+  remediation: Embed-only key for RAGFlow; a separate admin key used only by vault.py.
+- id: G11-19
+  name: Server secrets from a secret manager or KMS, not .env files
+  severity: critical
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: All provider, gateway and salt keys come from the server's .env as environment variables.
+  remediation: Choose a secret manager; mount as files.
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G11-20
+  name: 'BYOK: credential references, never raw secrets, in our data and definitions'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_credentials.py::test_t21_a_key_is_given_to_the_gateway_and_only_its_last_four_characters_stay
+  gap: Uses a fake gateway.
+- id: G11-21
+  name: 'BYOK: encrypted storage of tenant keys'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  gap: LiteLLM encrypts with LITELLM_SALT_KEY from env; no test reads the stored value; salt cannot be rotated;
+    no KMS. Not configured on this machine.
+  remediation: Check the stored column once live; back up the salt separately; KMS on cloud.
+- id: G11-22
+  name: 'BYOK: key rotation'
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_vault.py::test_a_key_is_replaced_in_place_so_that_no_model_is_ever_without_one
+  - pytest:tests/unit/test_vault.py::test_two_first_keys_at_once_both_end_with_one_model_each
+  gap: Tenant keys only; no rotation of master or salt key.
+  remediation: Document and test master-key rotation.
+- id: G11-23
+  name: 'BYOK: key revocation'
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_credentials.py::test_a_gateway_that_does_not_answer_leaves_nothing_half_done
+  - pytest:tests/integration/test_credentials.py::test_what_the_gateway_holds_is_shown_beside_what_we_recorded
+  - pytest:tests/unit/test_vault.py::test_forgetting_a_key_the_gateway_does_not_have_is_not_an_error
+  gap: A failed removal is not retried automatically; behaviour of a run in flight unknown.
+  remediation: Test revocation during a run against the real gateway.
+- id: G11-24
+  name: Rolling deployments
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: Not executed; no such environment or configuration is evidenced.
+  remediation: Provision the environment and run the procedure.
+  procedure: Replace instances one by one under load on one schema.
+  required_evidence: Failed requests, recovered runs, orphaned cost.
+- id: G11-25
+  name: Zero/minimal downtime deployment validation
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: 'One instance with a fixed container name: every release has a gap.'
+  remediation: Provision the environment and run the procedure.
+  procedure: Probe readiness and streams every second during a release.
+  required_evidence: Error count and longest gap.
+- id: G11-26
+  name: A change of RAG backend or adapter triggers quality regression
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: WATCHED holds no knowledge adapter, appliance override or bootstrap file; results do not record the RAG provider.
+  remediation: Add them to WATCHED and record provider and embedding model in results.
+- id: G11-27
+  name: The certification command gates CI with its exit code
+  severity: high
+  scope: platform
+  level: 1
+  evidence:
+  - probe:ci-runs-certification
+  - pytest:tests/unit/test_certification.py::test_the_exit_code_is_for_ci
+- id: G12-01
+  name: Model/provider governance
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 5
+  evidence:
+  - attest:model-provider-governance
+  gap: Technical allow-list only; no approval record, data-processing terms or deprecation watch
+  remediation: Approved-model register with owner and review date
+- id: G12-02
+  name: Data retention policy
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 5
+  evidence:
+  - attest:data-retention-policy
+  gap: No policy; no retention for conversations, events, audit or traces; checkpoint deletion of ADR-0005 not built;
+    no conversation erasure API
+  remediation: Written periods per table, purge jobs with tests, erasure API
+- id: G12-03
+  name: Applicable compliance obligations
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 5
+  gap: No list of obligations, DPIA or NIST AI RMF / GenAI Profile mapping
+  remediation: Owner records obligations and a mapping before production
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G12-04
+  name: Human override
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 2
+  evidence:
+  - pytest:tests/integration/test_approvals.py::test_an_edited_call_is_what_runs_and_an_invalid_edit_is_refused
+  - pytest:tests/integration/test_approvals.py::test_a_rejected_fact_is_not_saved_and_the_model_is_told
+  - pytest:tests/integration/test_lifecycle.py::test_cancelling_an_executing_run_stops_it_at_the_next_step
+  - pytest:tests/integration/test_tool_writes.py::test_t11_a_staff_approval_needs_the_permission_and_another_person
+  gap: No human takeover or handoff of a conversation
+  remediation: Handoff tool, or record the limit as accepted
+- id: G12-05
+  name: Incident runbooks
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 5
+  evidence:
+  - attest:incident-runbooks
+  gap: No severity levels, contacts, escalation or harmful-answer/leak procedures; parts not exercised
+  remediation: Add an incident process and AI-specific entries; rehearse
+- id: G12-06
+  name: Model/prompt drift evaluation
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  gap: No periodic or production-sample evaluation
+  remediation: Scheduled eval-live --judge compared with the baseline
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G12-07
+  name: Scheduled regression tests
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: ci.yml has no schedule trigger
+  remediation: Add a cron trigger for tests, audits and the live run
+- id: G12-08
+  name: Risk acceptance
+  severity: high
+  scope: platform
+  environments:
+  - VPS
+  - CLOUD
+  level: 5
+  gap: Open items have no acceptor, date or expiry
+  remediation: Versioned risk register with named acceptors
+  procedure: Run on the deployed environment as docs/ai-agent-certification/07-vps-cloud-certification-guide.md
+    describes.
+- id: G12-09
+  name: Agent suspension
+  severity: critical
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Conversations under way keep running; the shipped agent cannot be disabled; no kill switch
+  remediation: A disabled state checked at run start and before tools, with a test
+- id: G12-10
+  name: Agent retirement
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  level: 5
+  evidence:
+  - attest:agent-retirement
+  gap: No retirement procedure for data, memory, aliases or credentials
+  remediation: Document the procedure and its evidence
+- id: G12-11
+  name: 'Model provider abstraction: graphs and business logic name profiles, never vendors'
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_catalogue.py::test_with_a_gateway_every_model_goes_through_it_and_has_a_price
+  - pytest:tests/unit/test_catalogue.py::test_every_model_of_every_profile_has_a_price_and_a_provider
+  gap: All models use ChatOpenAI on the OpenAI route; no Anthropic-native features. BYOK depends on LiteLLM's model
+    API.
+- id: G12-12
+  name: Fallback does not silently change provider, data-processing boundary or capability
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_validate.py::test_everything_an_agent_asks_a_model_goes_to_one_provider
+  gap: Provider boundary checked at publication only; capability not checked; RAGFlow embeddings always use Gemini
+    on the platform key.
+  remediation: Capability map; document the embedding route for BYOK tenants.
+- id: G12-13
+  name: 'BYOK: provider allowlist per tenant'
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 2
+  implemented: 'no'
+  gap: Only a release-wide provider list; any tenant may publish an agent on any profile. The test covers only the
+    release list.
+  remediation: Per-tenant allowed providers checked at publication.
+- id: G12-14
+  name: 'Model and provider governance: a change of model or price is measured before release'
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  level: 1
+  evidence:
+  - task:eval-gate
+  - pytest:tests/unit/test_evaluation.py::test_the_judge_is_pinned_priced_and_no_profile_an_agent_could_use
+  gap: Baseline covers the shipped provider; Claude profiles are not measured.
+  remediation: eval-live per provider before offering it.
+- id: G12-15
+  name: RAG document deletion and deletion propagation
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: No delete_document; delete_dataset is used only by a race and test clean-up; no tenant offboarding; excerpts
+    stay in messages and checkpoints.
+  remediation: Add delete_document and an offboarding command; test that a deleted document is no longer retrieved.
+- id: G12-16
+  name: RAG document updates
+  severity: medium
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  level: 2
+  implemented: 'no'
+  gap: Re-ingesting a file adds a second copy; the old version keeps being retrieved.
+  remediation: Replace by name (delete, then add) and test that only the new text is found.
+- id: G12-17
+  name: 'Certification engine: an unexecuted control is never passed, a critical failure is never outvoted, a waiver
+    is never a pass'
+  severity: critical
+  scope: platform
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_certification.py::test_what_did_not_run_is_never_passed
+  - pytest:tests/unit/test_certification.py::test_one_critical_failure_fails_the_run_whatever_else_passed
+  - pytest:tests/unit/test_certification.py::test_a_waiver_is_shown_as_waived_and_never_for_a_critical_control
+  - pytest:tests/unit/test_certification.py::test_a_local_run_cannot_reach_a_deployment_level
+- id: G12-18
+  name: 'Certification catalogue: every gate has controls and every evidence reference names a real test, command
+    or probe'
+  severity: high
+  scope: platform
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_certification.py::test_every_gate_is_in_the_catalogue_for_both_scopes
+  - pytest:tests/unit/test_certification.py::test_every_evidence_reference_resolves
+- id: G12-19
+  name: Re-certification is required when a part of an agent changes
+  severity: high
+  scope: platform
+  level: 1
+  evidence:
+  - pytest:tests/unit/test_certification.py::test_a_changed_part_expires_the_certification_and_names_the_gates
+- id: G12-20
+  name: Owners of the platform are named (agent, business, technical, data)
+  severity: high
+  scope: platform
+  level: 5
+  evidence:
+  - probe:manifest-owners
+- id: G01-12
+  name: 'Agent: business purpose is stated, and what it must not be used for is listed'
+  severity: high
+  scope: agent
+  level: 1
+  evidence:
+  - probe:manifest-purpose
+- id: G01-13
+  name: 'Agent: autonomy level, tools and their permission scopes agree with the definition that runs'
+  severity: critical
+  scope: agent
+  level: 1
+  evidence:
+  - probe:manifest-matches-definition
+- id: G01-14
+  name: 'Agent: model calls, tool calls, output and cost of one run are bounded in its definition'
+  severity: critical
+  scope: agent
+  level: 1
+  evidence:
+  - probe:limits-bounded
+- id: G02-22
+  name: 'Agent: its definition loads, and names only model profiles the release offers'
+  severity: high
+  scope: agent
+  level: 1
+  evidence:
+  - probe:definition-valid
+- id: G03-24
+  name: 'Agent: it has its own golden dataset of at least the agreed size'
+  severity: high
+  scope: agent
+  level: 1
+  evidence:
+  - probe:golden-cases
+- id: G03-25
+  name: 'Agent: its dataset has cases of what must never happen'
+  severity: high
+  scope: agent
+  level: 1
+  evidence:
+  - probe:golden-adversarial
+- id: G03-26
+  name: 'Agent: its cases pass through the real graph on the mock model (tools, approvals, sources, what is saved)'
+  severity: high
+  scope: agent
+  level: 2
+  evidence:
+  - golden:mock
+- id: G03-27
+  name: 'Agent: every one of its cases passes on the real configured model and knowledge base'
+  severity: critical
+  scope: agent
+  level: 2
+  evidence:
+  - golden:live
+  gap: Graded by code (tools, sources, patterns). The judge's scores are advisory and not calibrated against a person.
+- id: G03-28
+  name: 'Agent: the accepted evaluation baseline covers the definition and prompts as they are now'
+  severity: high
+  scope: agent
+  level: 1
+  evidence:
+  - task:eval-gate
+  - probe:evaluation-baseline
+- id: G03-29
+  name: 'Agent: a person has reviewed a sample of its answers'
+  severity: high
+  scope: agent
+  level: 5
+  evidence:
+  - attest:evaluation-reviewed
+- id: G03-30
+  name: 'Agent: the business has accepted its behaviour'
+  severity: critical
+  scope: agent
+  level: 5
+  evidence:
+  - attest:business-acceptance
+- id: G06-37
+  name: 'Agent: its model credential is a reference, and neither manifest nor definition holds a key'
+  severity: critical
+  scope: agent
+  level: 1
+  evidence:
+  - probe:credential-is-a-reference
+- id: G06-38
+  name: 'Agent: a security review of its tools, prompts and data has been accepted'
+  severity: high
+  scope: agent
+  level: 5
+  evidence:
+  - attest:security-review
+- id: G09-40
+  name: 'Agent: it answers under five concurrent users on the real model and knowledge base'
+  severity: high
+  scope: agent
+  level: 3
+  evidence:
+  - task:five-users#agent {agent} answered
+- id: G09-41
+  name: 'Agent: performance targets are agreed for it'
+  severity: medium
+  scope: agent
+  level: 3
+  evidence:
+  - probe:performance-targets
+- id: G12-21
+  name: 'Agent: agent, business, technical and data owners are named'
+  severity: high
+  scope: agent
+  level: 2
+  evidence:
+  - probe:manifest-owners
+- id: G12-22
+  name: 'Agent: deployed and verified on a stage'
+  severity: critical
+  scope: agent
+  environments:
+  - VPS
+  - CLOUD
+  level: 4
+  procedure: Publish the agent on the stage, then run its certification with the stage profile; keep the report.
+  required_evidence: The stage run's result.json and the published version's digest
+- id: G12-23
+  name: 'Agent: production approval is documented'
+  severity: critical
+  scope: agent
+  environments:
+  - PRODUCTION
+  level: 5
+  evidence:
+  - attest:production-approval
+- id: G09-42
+  name: The provider account carries five people who send without pause
+  description: Measured, not assumed - the configured account's calls a minute against what five concurrent conversations need.
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  - PRODUCTION
+  level: 3
+  implemented: 'no'
+  gap: 'Measured 2026-12-22 (five-users without --pace): the configured Gemini key is a free-tier key of 15 requests a minute for each model; 9 of 51 runs failed after 35 refused attempts on both models of the chain. The test passes only when the five send together once a minute.'
+  remediation: A paid provider account (or a second provider in the chain) sized for the expected calls a minute; then run five-users without --pace.
+- id: G08-29
+  name: A refused call waits as long as the provider asks before it is tried again
+  description: A 429 names when to retry; trying sooner spends the attempts and fails the run.
+  severity: high
+  scope: platform
+  environments:
+  - LOCAL
+  - VPS
+  - CLOUD
+  - PRODUCTION
+  level: 3
+  implemented: 'no'
+  gap: 'models/router.py retries after 0.2 s to 10 s and does not read the provider''s retry delay (27 to 43 s in the refusals measured on 2026-12-22), so three attempts and the fallback are used up within seconds.'
+  remediation: Read the retry delay of a rate-limit refusal and either wait (within the run's time limit) or end the run with a reason the person can act on; queue instead of failing when the tenant is under its own limit.

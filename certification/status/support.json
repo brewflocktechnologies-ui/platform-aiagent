@@ -1,0 +1,46 @@
+{
+  "subject": "support",
+  "state": "VALIDATING",
+  "level": 1,
+  "level_name": "Development Ready",
+  "profile": "local-full",
+  "environment": "LOCAL",
+  "run_id": "20261222T234207Z-local-full-b2c911b05faf",
+  "revision": "b2c911b05faf",
+  "recorded": "2026-12-23T00:06:39+00:00",
+  "version": "deec1276ed23",
+  "fingerprint": {
+    "graph": "34ef1f69f285",
+    "prompts": "034dba5d4466",
+    "models": "c44cbfc02959",
+    "tools": "92f7bd5bcb16",
+    "knowledge": "ff176ccc8ab2",
+    "corpus": "85d3a8ea8fab",
+    "memory": "37c13d85c57b",
+    "guardrails": "57529c908189",
+    "identity": "41651dd787d5",
+    "infrastructure": "359f79f1bc8d",
+    "certification": "57dc472a4bcc",
+    "evidence": "60447c16c9c7",
+    "service": "4d79425e618e",
+    "definition": "deec1276ed23",
+    "evaluation": "1fc147460d9f"
+  },
+  "counts": {
+    "PASS": 9,
+    "FAIL": 3,
+    "NOT_TESTED": 6
+  },
+  "passed": [
+    "G01-12",
+    "G01-13",
+    "G01-14",
+    "G02-22",
+    "G03-24",
+    "G03-25",
+    "G03-26",
+    "G03-28",
+    "G06-37"
+  ],
+  "previous": "20261222T231549Z-local-full-b2c911b05faf"
+}

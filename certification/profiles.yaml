@@ -1,0 +1,107 @@
+# What a certification run may execute (sources), which runs exist (profiles), and what an agent is made of
+# (parts). Read by src/agent_platform/certification. Guide: docs/ai-agent-certification/06-local-certification-guide.md
+
+# A source is run once in a run and answers every control that cites it. `needs` are checked first: one
+# missing and the source is BLOCKED, with its name (runners.PREREQUISITES). `paid` calls a real model.
+sources:
+  probe: {about: Checks of the repository's own files}
+  attest: {about: What a person has attested in the manifest}
+  unit: {about: "pytest tests/unit: no database, no network", timeout: 600}
+  check: {about: "Static gates: format, lint, types, import rules, advisories, Compose, regression gate, secret scan, API contract", needs: [docker], timeout: 1200}
+  eval-gate: {about: "The regression gate: what decides an answer is what the accepted baseline measured"}
+  integration: {about: "pytest tests/integration on the mock model, against the platform's PostgreSQL (stops the service meanwhile)", needs: [database], timeout: 1800}
+  smoke: {about: Through the gateway with a real Keycloak token, needs: [gateway, keycloak, service], timeout: 300}
+  approval-check: {about: A fact is saved only after the person confirms, needs: [keycloak, service, model], paid: true, timeout: 600}
+  memory-check: {about: "A closed conversation is remembered, then forgotten", needs: [keycloak, service, model], paid: true, timeout: 600}
+  mcp-check: {about: The local MCP server's tools answer a question, needs: [keycloak, service, model], paid: true, timeout: 600}
+  model-check: {about: "Every configured model once plain and once streamed: usage and price against the gateway", needs: [service, model], paid: true, timeout: 300}
+  knowledge-eval: {about: Retrieval on the evaluation corpus in the real knowledge base, needs: [service, model, rag], paid: true, timeout: 900}
+  knowledge-check: {about: "Sources, tenant separation and the knowledge base stopped, live", needs: [keycloak, service, model, rag], paid: true, timeout: 900}
+  eval-live: {about: "The golden dataset on the real model and knowledge base, with the judge", needs: [keycloak, service, model, rag], paid: true, timeout: 1800, arguments: [--judge]}
+  trace-check: {about: A run's trace against its ledger rows, needs: [keycloak, service, model, tracing], paid: true, timeout: 600}
+  reconcile: {about: "The ledger of the day against Langfuse, run by run", needs: [service, tracing], timeout: 300}
+  e2e: {about: "The eighteen steps end to end, with a restart while an approval is pending", needs: [keycloak, service, model], paid: true, timeout: 900}
+  five-users: {about: "Five people of two tenants at once on the real model and knowledge base", needs: [keycloak, service, model, rag], paid: true, timeout: 2400, arguments: [--pace, "60"]}
+  failover: {about: "Two instances; the one executing a run is killed and the other finishes it", needs: [keycloak, service], timeout: 600}
+  load: {about: "Rising numbers of conversations on the MOCK model: the service's own ceiling, not a model's", needs: [keycloak, service], timeout: 1500}
+
+# Sources are run in the order given: tests first (the service is stopped for them), live checks after.
+profiles:
+  local-static:
+    about: No database, no model. What CI runs on every pull request
+    environment: LOCAL
+    sources: [probe, attest, unit, check, eval-gate]
+  local-functional:
+    about: local-static, the integration suite on the mock model, and the live checks that need no model
+    environment: LOCAL
+    sources: [probe, attest, unit, check, eval-gate, integration, smoke, failover]
+  local-ai-rag:
+    about: The real configured model and knowledge base, one person at a time (a few cents)
+    environment: LOCAL
+    sources: [probe, attest, model-check, knowledge-eval, knowledge-check, eval-live, approval-check, memory-check, mcp-check, trace-check, e2e, smoke]
+  local-5-user:
+    about: Five people of two tenants at once on the real model and knowledge base (a few cents)
+    environment: LOCAL
+    sources: [probe, attest, five-users]
+  local-full:
+    about: Everything a developer machine can prove. About forty minutes and under a dollar
+    environment: LOCAL
+    sources: [probe, attest, unit, check, eval-gate, integration, smoke, model-check, knowledge-eval, knowledge-check, eval-live, approval-check, memory-check, mcp-check, trace-check, e2e, five-users, failover, load]
+  vps-preproduction:
+    about: On a deployed stage. Nothing here runs it yet; every control of a server stays NOT_TESTED until it does
+    environment: VPS
+    sources: [probe, attest]
+  cloud-preproduction:
+    about: On production-like cloud infrastructure. As vps-preproduction
+    environment: CLOUD
+    sources: [probe, attest]
+  production-enterprise:
+    about: The final review. Needs the attestations of the owners and every level below
+    environment: PRODUCTION
+    sources: [probe, attest]
+
+# What an agent is made of. When a part's files change, a recorded certification has expired and these gates
+# are proven again; local-static is always run again.
+parts:
+  graph:
+    files: [src/agent_platform/runtime/graph.py, src/agent_platform/runtime/agent.py, src/agent_platform/runtime/lifecycle.py, src/agent_platform/persistence/runs.py, src/agent_platform/persistence/checkpoints.py]
+    gates: ["02", "05", "08"]
+  prompts:
+    files: [src/agent_platform/runtime/prompts.py]
+    gates: ["03", "06"]
+  models:
+    files: [agents/models.yaml, agents/prices.yaml, gateway/config.yaml, "src/agent_platform/models/*.py"]
+    gates: ["03", "06", "08", "09"]
+  tools:
+    files: [src/agent_platform/tools/registry.py, agents/mcp.yaml, "src/agent_platform/mcp_adapter/*.py", src/agent_platform/runtime/remember.py, src/agent_platform/runtime/validate.py]
+    gates: ["01", "04", "06"]
+  knowledge:
+    files: ["src/agent_platform/knowledge/*.py", src/agent_platform/runtime/retrieval.py, src/agent_platform/ingest.py, src/agent_platform/persistence/knowledge.py, knowledge/ragflow/bootstrap.py, knowledge/ragflow/compose.override.yaml]
+    gates: ["03", "06", "07"]
+  corpus:
+    files: ["evals/knowledge/corpus/*.md", "evals/golden-corpus/*.md"]
+    gates: ["03"]
+  memory:
+    files: [src/agent_platform/persistence/memory.py]
+    gates: ["05", "06", "07"]
+  guardrails:
+    files: [src/agent_platform/safety.py, src/agent_platform/spec.py]
+    gates: ["03", "06"]
+  identity:
+    files: [src/agent_platform/api/auth.py, src/agent_platform/persistence/db.py, src/agent_platform/api/routes.py]
+    gates: ["06", "07"]
+  infrastructure:
+    files: [Dockerfile, "compose*.yaml", uv.lock, src/agent_platform/settings.py]
+    gates: ["08", "09", "11"]
+  certification:
+    files: [certification/controls.yaml, certification/profiles.yaml, "src/agent_platform/certification/*.py"]
+    gates: ["12"]
+  # What the evidence itself is made of: a changed test or printed line is a changed proof
+  evidence:
+    files: [tasks.py, "tests/**/*.py", src/agent_platform/evaluation.py, evals/golden.yaml, agents/support.yaml]
+    gates: ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
+  # Every source file is in a part: this one catches what no part above names
+  service:
+    files: ["src/agent_platform/**/*.py", "ui/**/*"]
+    rest: true
+    gates: ["06", "07", "08", "10"]
