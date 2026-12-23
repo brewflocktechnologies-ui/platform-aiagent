@@ -30,5 +30,6 @@ The shared decision log. One file per decision: context, decision, alternatives,
 | [0024](0024-tenant-provider-keys.md) | Claude; a tenant's own provider key, kept by the gateway | Accepted | — |
 | [0025](0025-knowledge-provider.md) | A second knowledge base behind the port (R2R); datasets per provider | Accepted, adapter not run against a server | — |
 | [0026](0026-guardrails-observability-admin.md) | An agent's own checks; traces without Langfuse, latency figures; read-only routes for an administrator | Accepted | — |
+| [0027](0027-certification-engine.md) | Certification: controls that cite evidence, profiles, levels, a recorded status per agent | Accepted | — |
 
 "Accepted" means accepted by the Phase 0 architecture review, not yet proven by implementation. "Revised" means changed in response to the independent review recorded in `docs/PROJECT_STATUS.md`.

@@ -1,7 +1,27 @@
 # Project status
 
-Updated: 2026-12-21. Phase 6 (final verification) done but for two criteria (B's last mile, N). Phases 1 to 5 are built, the
+Updated: 2026-12-22. Phase 6 (final verification) done but for two criteria (B's last mile, N). Phases 1 to 5 are built, the
 four cross-repository pull requests are merged, and this repository's work is on its `dev`.
+
+## Certification (PRODUCTOPS-53, 2026-12-22)
+
+A certification framework is in the repository (ADR-0027): 300 controls in 12 gates (`certification/controls.yaml`), each
+naming its evidence; `uv run tasks.py certify --profile <name> [--agent <id>]` runs the evidence and writes a verdict, a
+level and reports; `certify-status` says what stands and what changed since. Everything is in `docs/ai-agent-certification/`.
+
+Result on 2026-12-22, profile `local-full`, on one developer machine with the real model and knowledge base:
+
+| Subject | Verdict | Level | Controls |
+|---|---|---|---|
+| Platform | FAIL | 0 | 144 PASS, 65 FAIL, 70 NOT_TESTED, 3 N/A of 282 |
+| Agent `support` | FAIL | 1 (Development Ready) | 9 PASS, 3 FAIL, 6 NOT_TESTED of 18 (recorded run; its five-user stage could not finish, the provider's daily quota had run out) |
+| Agent `billing` | FAIL | 0 | 8 PASS, 3 FAIL, 7 NOT_TESTED of 18 |
+
+The failures are the assessment's, not regressions: 44 mandatory capabilities are absent (a kill switch, a maximum run
+duration, a platform-wide spending ceiling, a provider capability registry, document-level access control, and others) and
+17 are partial. Ten of them are critical. No VPS, cloud or production control has run. Nobody is named as an owner of any
+agent yet. The provider key on this machine is a free-tier key: five people who send without pause are refused (9 of 51
+runs failed), and the live evaluation is not stable on it.
 
 ## Agent registry (PRODUCTOPS-52, started 2026-12-22)
 
@@ -315,7 +335,7 @@ The consolidated list is in the research report, section 6. Items that gate a ph
 
 ## Test status
 
-253 tests, all passing, on 2026-12-21 (144 unit, 109 integration); details and what was not run in `docs/testing/TEST_REPORT.md`.
+386 tests, all passing, on 2026-12-22 (232 unit, 154 integration; PRODUCTOPS-53 added 20 unit tests); details and what was not run in `docs/testing/TEST_REPORT.md`.
 
 CI runs `static`, `integration` and `image` on every pull request. Its first run, on #1, failed in the `integration` job at
 `actions/checkout`: the workflow asked for a `PLATFORM_DB_TOKEN` secret that does not exist, and platform-db is public, so

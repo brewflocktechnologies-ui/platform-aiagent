@@ -52,6 +52,8 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "C4", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S608"]
 "tasks.py" = ["S603", "S607", "S310"]
+# Runs this repository's own tests and commands, as tasks.py does
+"src/agent_platform/certification/*" = ["S603", "S607"]
 
 [tool.mypy]
 strict = true

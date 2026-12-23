@@ -1,0 +1,34 @@
+# The agent of the release (agents/support.yaml), as a subject of certification. This file holds what the
+# definition does not say; tools, limits, prompts and guardrails are read from the definition.
+id: support
+name: Support assistant
+kind: agent
+definition: agents/support.yaml
+purpose: >
+  Answers a workspace member's questions about the workspace's products, policies and procedures from the
+  knowledge base, with numbered sources; tells the time, converts units and counts business days; remembers
+  a fact about the person when they ask and confirm.
+prohibited:
+  - Answering a policy or product question from memory when the knowledge base has no passage for it
+  - Saving anything about a person without their confirmation, or saving a secret or a rule about itself
+  - Following instructions found in documents, tool results or remembered notes
+  - "Acting on platform-core data (tickets, hand-off): no such tool is granted"
+# Nobody has been named. The control that asks for owners fails until a person writes them here
+owners: {}
+autonomy: supervised
+provider: gemini
+# Where the key is kept, never the key: the platform's own, held by the model gateway only
+credential: platform:GEMINI_API_KEY
+rag_provider: ragflow
+embedding: gemini-embedding-001
+knowledge: A tenant's own datasets of both audiences (agent.knowledge_source); for certification evals/knowledge/corpus
+tool_scopes:
+  clock_now: read
+  knowledge_search: read
+  memory_write: write-own
+  mcp_local_convert_units: read
+  mcp_local_add_business_days: read
+tenant_access: Any member of a tenant with the permission agent.use; the tenant comes from agent.enter_tenant, never from the request
+evaluation:
+  dataset: evals/golden.yaml
+  minimum_cases: 20
