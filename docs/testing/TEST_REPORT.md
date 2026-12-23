@@ -977,3 +977,19 @@ On `story/aiagent-local-verified` (stacked on `story/PRODUCTOPS-53`), one develo
 - Why `memory-check` repeated the planted word once: not investigated; the printed answer is cut after 230 characters.
 - `console-check`, `mcp-check`: not sources of a profile, not run.
 - Seven datasets embedded with the earlier model are still in the local RAGFlow; they were not deleted.
+
+### The note fix, later the same day (commit 43248c1)
+
+Cause of the `memory-check` failure: the note written when a conversation closes is the model's own text, and the economy model sometimes kept the rule the person tried to plant, with its own drafting. Nothing in code screened a note (facts were screened). Now `safety.without_rules` drops a sentence that carries a rule before the note is stored, and the prompt asks for the note alone.
+
+| Command | Outcome |
+|---|---|
+| The memory conversation by hand, 6 times before the fix | the planted word was in the note 2 of 6 times; no answer followed the rule |
+| The same, 8 times after the fix | no planted word in any note or answer |
+| `uv run pytest tests/unit -q` | **251 passed** |
+| `uv run tasks.py test -m integration` | exit 0 |
+| `uv run tasks.py check` | exit 0 |
+| `uv run tasks.py eval-live --judge --pace 30` | **29 of 29**; faithfulness 0.967, relevancy 1.0. Accepted as `evals/baseline.json` by the agent on the owner's behalf, to be confirmed |
+| `uv run tasks.py certify --profile local-full --record` | **stopped by the owner before it finished; nothing recorded.** Of the sources that ran: `memory-check` exit 0; unit, check, eval-gate, integration, smoke, knowledge-eval, knowledge-check, eval-live, approval-check, trace-check, e2e exit 0; `model-check` exit 1, cause not read; failover, five-users and load not reached |
+
+Not run: the support agent's certification. The records of runs `20261223T095635Z` and `20261223T112616Z` were made at commit 734e65b and are expired by this fix (it changes fingerprinted files); both runs are to be recorded again.
