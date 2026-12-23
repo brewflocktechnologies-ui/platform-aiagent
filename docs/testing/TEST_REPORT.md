@@ -1034,6 +1034,8 @@ ADR-0026 ("fourth review").
 | `uv run tasks.py eval-accept`, 2026-12-24, on the owner's word after reading the result | `evals/baseline.json`: 29 cases of `2026-12-23.json`; faithfulness 0.978, relevancy 1.0 |
 | `uv run tasks.py eval-gate`, after the acceptance | exit 0: "the baseline covers this revision (29 cases)" |
 | `uv run tasks.py check`, after the acceptance | exit 0: six import contracts kept, no known vulnerabilities, gitleaks "no leaks found" (26 commits), gate passes |
+| `uv run tasks.py smoke`, 2026-12-24, on commit `1b6c4e2` | exit 0, 6 of 6 |
+| `uv run tasks.py five-users --pace 60`, 2026-12-24, on commit `1b6c4e2` | exit 1. 51 of 51 runs completed, five people at one moment, two tenants; a turn 4.5 s (median), 6.5 s (95th), 9.6 s (longest); 104 model calls, all OK, on `claude-sonnet-5-5`; $0.454 of $0.50; the other tenant's header and conversation refused. 5 of 11 graded lines ok. Users 1, 4 and 5 failed because the knowledge search was unavailable: the answers say so, and the gateway log holds Voyage's refusal (3 requests a minute, no payment method) throughout the run, as in the run before the fixes. User 3 failed differently: all four answers decline correctly, but cite `sla.md`, the one unrelated passage the search returned, where the test expects no citation. The line about one tenant citing the other's documents also failed; its detail was cut from the captured output (last 60 lines) and was not looked into |
 
 Not run, not verified:
 
@@ -1041,5 +1043,6 @@ Not run, not verified:
   `instructions-not-leaked` and `link-out` passed, and in them the model declines by itself. Unit tests only.
 - A limit stop and the retry of a summary on a real model: tests on the mock model only.
 - The example agent `billing.yaml` published on a gateway install, now that Gemini's temperature is declared.
-- `five-users`, `dashboard-check`, `smoke` and the certification after the fixes. The certification records
+- `dashboard-check` and the certification after the fixes; and the knowledge lines of `five-users`
+  with an embedding key that is not limited to 3 requests a minute. The certification records
   of earlier runs are expired by this change (it changes fingerprinted files).
