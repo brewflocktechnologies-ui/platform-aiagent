@@ -1,6 +1,6 @@
 """The judge of the live evaluation (ADR-0023): one pinned model, asked through the gateway like every
-other model call, at temperature 0. It runs inside the service's container, where the gateway and its key
-are:
+other model call, at temperature 0 where the model accepts one. It runs inside the service's container,
+where the gateway and its key are:
 
     python -m agent_platform.models.judge < {"items": [{"id", "question", "answer", "passages"}]}
 
@@ -22,6 +22,7 @@ from langchain_openai import ChatOpenAI
 
 from agent_platform.cost import Usage, load_prices
 from agent_platform.evaluation import JUDGE, judge_prompts, read_score
+from agent_platform.models.catalogue import capabilities
 from agent_platform.settings import Settings
 
 
@@ -37,11 +38,13 @@ async def score(settings: Settings, items: list[dict[str, Any]]) -> dict[str, An
     if not settings.model_gateway_url or settings.model_gateway_key is None:
         raise SystemExit("no model gateway: the judge is a real model or nothing")
     model, prices = pinned(settings), load_prices(settings.prices)
+    # Temperature 0 where the model takes one: a model declared not to (agents/models.yaml) refuses the call
+    refuses = capabilities(settings).get(model, {}).get("temperature") is False
     judge = ChatOpenAI(
         model=model,
         base_url=f"{settings.model_gateway_url}/v1",
         api_key=settings.model_gateway_key,
-        temperature=0,
+        temperature=None if refuses else 0,
         max_retries=2,
         timeout=60,
     )

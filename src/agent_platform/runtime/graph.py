@@ -7,9 +7,10 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
+from functools import wraps
 from typing import Annotated, Any, TypedDict
 from uuid import UUID
 
@@ -36,7 +37,7 @@ from agent_platform.persistence.runs import LeaseLost
 from agent_platform.runtime import prompts
 from agent_platform.runtime.lifecycle import Segment
 from agent_platform.safety import SECRETS, StreamFilter, redact_personal, sanitise
-from agent_platform.spec import AgentSpec, Guardrails, Wording
+from agent_platform.spec import AgentSpec, Guardrails, Limits, Wording
 from agent_platform.tools.registry import Tool
 
 # What an agent says when its definition does not say otherwise (spec.Wording)
@@ -44,6 +45,18 @@ _SAID = Wording()
 TOO_LONG, LIMIT, WITHHELD, BUDGET = _SAID.too_long, _SAID.limit, _SAID.withheld, _SAID.budget
 APPROVAL_TTL = 24 * 3600.0
 PASSAGE_CHARS = 2000
+# The reason of a run that failed because it executed for longer than `limits.max_run_seconds`
+TIME_LIMIT = "time limit"
+
+
+def recursion_limit(limits: Limits) -> int:
+    """The most steps one invocation of the graph may take: a bound of our own in place of the library's
+    default. The longest path the graph allows is precheck, assemble_context, then call_model, tool_policy
+    and execute_tools for every model call, then the call_model that finds the limit, and respond: three
+    steps a model call and four more. A resumed segment starts with await_approval and tool_policy, and one
+    that pauses ends with await_approval; the four on top are for those. The number of tool calls adds no
+    step: a turn's calls are all decided in one step and all run in one."""
+    return 3 * limits.max_model_calls + 8
 
 
 class Cancelled(Exception):
@@ -69,6 +82,9 @@ class State(TypedDict, total=False):
     thrifty: bool
     passages: list[dict[str, Any]]
     sources: list[dict[str, Any]]
+    # Milliseconds the run's steps have taken so far, whichever executors ran them: kept with the
+    # checkpoint, so every instance reads the same figure (`limits.max_run_seconds`)
+    spent_ms: int
 
 
 @dataclass(frozen=True)
@@ -173,10 +189,9 @@ def build(deps: Deps) -> StateGraph[State]:
         for message in state["messages"]:
             if not isinstance(message, HumanMessage):
                 continue
-            # Everything the person wrote that the model is about to read, not only the newest message
-            clean = (
-                SECRETS.sub("[removed]", str(message.content)) if message is last else str(message.content)
-            )
+            # Everything the person wrote that the model is about to read, not only the newest message: an
+            # earlier turn comes from the conversation as it was written, a secret in it included
+            clean = SECRETS.sub("[removed]", str(message.content))
             if guard.personal_data == "redact":
                 clean, found = redact_personal(clean)
                 # Counted for the new message only: the earlier ones were counted by their own runs
@@ -318,7 +333,11 @@ def build(deps: Deps) -> StateGraph[State]:
         calls: list[dict[str, Any]] = []
         for n, call in enumerate(last.tool_calls):
             decision: dict[str, Any] = {"id": call["id"], "tool": call["name"], "arguments": call["args"]}
-            tool, approval = granted.get(call["name"]), approvals.get(str(call["id"]))
+            tool = granted.get(call["name"])
+            # An approval is looked for only for a tool that needs one: the id is the model's to choose,
+            # and one that repeats an approved call's must not give another tool that call's arguments
+            needs = tool is not None and tool.approval != "NONE"
+            approval = approvals.get(str(call["id"])) if needs else None
             if tool is None:
                 decision |= {"decision": "denied", "reason": "unknown tool"}
             elif n >= budget:
@@ -404,6 +423,17 @@ def build(deps: Deps) -> StateGraph[State]:
                         # ponytail: a tool that reads is simply run again on a replay, and its result
                         # is not stored. Store it too if a read ever costs money or must not repeat
                         assert tool.run is not None  # noqa: S101  a tool has one or the other
+                        if tool.approval != "NONE":
+                            # The approval is of this tool with these arguments (the action hash), and
+                            # is used up here: a later call that repeats the id finds none, whatever it
+                            # names. ponytail: an executor that dies between this and the step's
+                            # checkpoint leaves it used, and the replay tells the model the call was
+                            # not approved. Store the result, as for a tool that writes, if that matters
+                            call_id = str(d["id"])
+                            digest = action_hash(d["tool"], d["arguments"], segment, call_id)
+                            async with segment.write() as conn:
+                                if not await runs.consume(conn, segment.claim, call_id, digest):
+                                    raise NotApproved
                         async with asyncio.timeout(tool.timeout):
                             result = await tool.run(given)
                     if made := isinstance(result, list):  # passages of the knowledge base
@@ -531,6 +561,19 @@ def build(deps: Deps) -> StateGraph[State]:
         last = state["messages"][-1]
         return "tool_policy" if isinstance(last, AIMessage) and last.tool_calls else "verify_output"
 
+    def timed(node: Callable[[State], Awaitable[State]]) -> Callable[[State], Awaitable[State]]:
+        """The node, with the time it took added to the run's own count. A step that is cut short (a
+        crash, the interrupt) adds nothing: its time is counted when it runs through."""
+
+        @wraps(node)
+        async def step(state: State) -> State:
+            started = time.monotonic()
+            changed = await node(state)
+            took = int((time.monotonic() - started) * 1000)
+            return changed | {"spent_ms": state.get("spent_ms", 0) + took}
+
+        return step
+
     graph = StateGraph(State)
     for node in (
         precheck,
@@ -542,7 +585,7 @@ def build(deps: Deps) -> StateGraph[State]:
         verify_output,
         respond,
     ):
-        graph.add_node(node.__name__, node)  # type: ignore[arg-type]  # mypy cannot pick an overload for a loop variable
+        graph.add_node(node.__name__, timed(node))  # type: ignore[call-overload]  # mypy cannot pick an overload for a loop variable
     graph.add_edge(START, "precheck")
     graph.add_conditional_edges("precheck", lambda s: "respond" if s.get("outcome") else "assemble_context")
     graph.add_edge("assemble_context", "call_model")

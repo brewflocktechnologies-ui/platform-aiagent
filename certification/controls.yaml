@@ -89,10 +89,16 @@ controls:
   environments:
   - LOCAL
   level: 2
-  implemented: 'no'
-  gap: Only per-attempt model (60 s) and reading-tool timeouts. executing_ms is recorded, never enforced. Worst
-    case about 36 min shipped, about 2 h at the ceiling.
+  implemented: 'yes'
+  gap: 'limits.max_run_seconds (default 300, at most 3600) ends a run as FAILED, reason "time limit". Counted: the
+    time of finished graph steps, kept with the checkpoint. Not counted: the wait for a decision or a free slot,
+    checkpoint writes between steps; a step an executor died in is counted again from its start.'
   remediation: Add a wall-time limit and enforce it around graph execution and at node entry.
+  evidence:
+  - pytest:tests/unit/test_run_bounds.py::test_the_time_a_run_may_execute_is_a_bounded_limit_of_its_agent
+  - pytest:tests/unit/test_run_bounds.py::test_a_run_that_executes_for_longer_than_its_limit_fails_with_a_stable_reason
+  - pytest:tests/unit/test_run_bounds.py::test_the_limit_counts_what_every_segment_executed_and_not_the_wait_for_a_decision
+  - pytest:tests/integration/test_agent.py::test_a_run_that_executes_for_longer_than_its_limit_fails_with_the_reason
 - id: G01-08
   name: Maximum graph steps
   severity: critical
@@ -103,7 +109,6 @@ controls:
   evidence:
   - pytest:tests/integration/test_agent.py::test_t17_a_model_that_never_stops_calling_tools_is_stopped_at_the_limits
   - pytest:tests/integration/test_agents.py::test_a_definition_can_only_choose_among_what_the_release_offers[changes5-limits.max_model_calls]
-  gap: Bounded by model and tool call counters; recursion_limit is left at LangGraph's default (10007).
   remediation: Set recursion_limit as a second guard.
 - id: G01-09
   name: Cancellation
@@ -127,10 +132,16 @@ controls:
   - LOCAL
   - VPS
   level: 2
-  implemented: 'no'
-  gap: No stop for a tenant, agent or all runs. Archive lets conversations go on; a zero budget stops new model
-    calls only.
+  implemented: partial
+  gap: 'RUNS_ENABLED=false stops the whole release (new messages refused with 503 RUNS_DISABLED, no run claimed,
+    runs go on when it is switched back); it is read at start, so it takes a restart. No stop for one tenant or
+    one agent: that needs a table (platform-db).'
   remediation: Stop flag checked at node entry and before tool writes, plus admin cancel.
+  evidence:
+  - pytest:tests/unit/test_run_bounds.py::test_a_stopped_release_refuses_a_new_message
+  - pytest:tests/unit/test_run_bounds.py::test_a_stopped_release_claims_no_run_and_leaves_its_work_where_it_is
+  - pytest:tests/integration/test_lifecycle.py::test_a_stopped_release_claims_no_run_and_the_run_goes_on_when_it_is_switched_on
+  - pytest:tests/integration/test_api_runs.py::test_a_stopped_release_refuses_a_new_message_and_stores_nothing
 - id: G01-11
   name: Agent-specific autonomy permissions
   severity: high
@@ -203,9 +214,10 @@ controls:
   environments:
   - LOCAL
   level: 2
-  implemented: 'no'
-  gap: recursion_limit not set; default 10007. Own counters bound the loops (see Graph loops).
+  implemented: 'yes'
   remediation: Set recursion_limit a little above the longest legal path.
+  evidence:
+  - pytest:tests/unit/test_run_bounds.py::test_the_longest_run_the_limits_allow_fits_the_step_limit_and_a_longer_one_is_stopped
 - id: G02-07
   name: Node retries
   severity: medium
@@ -331,11 +343,17 @@ controls:
   - LOCAL
   - VPS
   level: 2
-  implemented: 'no'
-  gap: No declared capabilities. A Claude profile with sampling passes publication and every run would fail with
-    400 (vendor rejects temperature/top_p).
+  implemented: 'yes'
+  gap: agents/models.yaml declares what each model is known to do; a definition that needs more is not published,
+    and unknown counts as no. The agent of the release is loaded from its file and is not checked against it at
+    start.
   remediation: capabilities map in agents/models.yaml, checked in catalogue.chains and runtime/validate.py; add
     unit tests.
+  evidence:
+  - pytest:tests/unit/test_validate.py::test_g02_17_a_definition_that_asks_what_a_model_of_its_profiles_cannot_do_is_refused
+  - pytest:tests/unit/test_validate.py::test_g02_17_a_model_whose_capabilities_are_not_declared_publishes_nothing
+  - pytest:tests/unit/test_catalogue.py::test_g02_17_every_model_of_every_profile_declares_what_it_is_known_to_do
+  - pytest:tests/unit/test_catalogue.py::test_g02_17_a_model_that_is_not_declared_or_cannot_stream_stops_the_start
 - id: G02-18
   name: Structured output is checked by the service, not trusted from the provider
   severity: medium
@@ -569,9 +587,11 @@ controls:
   - LOCAL
   - VPS
   level: 2
-  implemented: 'no'
-  gap: Validation checks profile, price and single provider only.
+  implemented: 'yes'
+  gap: 'As G02-17: the agent of the release is not checked at start.'
   remediation: Check definition needs against the capability map.
+  evidence:
+  - pytest:tests/unit/test_validate.py::test_g03_15_what_was_never_tried_on_a_model_is_refused_as_what_it_cannot_do
 - id: G03-16
   name: RAG ingestion
   severity: high
@@ -614,7 +634,9 @@ controls:
   implemented: partial
   evidence:
   - task:knowledge-eval
-  gap: 'knowledge-eval prints how often the right document comes first and judges none of the figures: no threshold fails it. knowledge-eval prints numbers and always exits 0; 8 one-passage documents; no context precision or recall.'
+  gap: knowledge-eval now fails when a right document is not in the first five, is first for fewer than nine in
+    ten, or falls under the agent's floor. Still 8 one-passage documents and no context precision or recall. With
+    voyage-4 the floor 0.64 lets near misses through (best wrong passage 0.728).
   remediation: Add thresholds with a non-zero exit, multi-passage documents and expected snippets.
 - id: G03-19
   name: RAG citation accuracy
@@ -693,11 +715,11 @@ controls:
   - LOCAL
   - VPS
   level: 2
-  implemented: partial
+  implemented: 'yes'
   evidence:
   - task:model-check
-  gap: model-check covers plain and streamed only; no tool or structured call. It calls every profile and needs
-    ANTHROPIC_API_KEY, which is not set here. Claude models have never answered.
+  gap: 'model-check calls a tool and asks for a structured answer on every model. Claude: measured 2026-12-23. Gemini:
+    these two checks have not been measured (its free-tier quota was used up that day).'
   remediation: Add a tool call and a structured answer to model-check; run with both providers.
 - id: G04-02
   name: Tool input/output contracts
@@ -808,7 +830,9 @@ controls:
   evidence:
   - pytest:tests/unit/test_router.py::test_retries_are_bounded_and_then_the_next_model_answers
   - pytest:tests/unit/test_router.py::test_a_rate_limit_is_waited_out_longer_than_a_dropped_connection
-  gap: 'Jitter is MISSING: backoff is a fixed exponential. Tools, knowledge and MCP calls are not retried.'
+  - pytest:tests/unit/test_router.py::test_g04_08_a_wait_is_longer_by_a_random_share_that_is_bounded
+  gap: 'Model calls: bounded backoff with jitter (up to a quarter longer). Tools, knowledge and MCP calls are not
+    retried.'
   remediation: Add random jitter to the router sleep.
   owasp:
   - ASI08
@@ -1139,11 +1163,14 @@ controls:
   - LOCAL
   - VPS
   level: 2
-  implemented: 'no'
-  gap: With MODEL_CREDENTIALS off (start without compose.byok.yaml) recorded tenant keys are ignored and the platform
-    key is used, with no error.
+  implemented: partial
+  gap: 'The router no longer answers with the platform key for a provider the tenant recorded a key for (OWN_KEY_UNUSABLE).
+    Proven at the router only: no test goes through a recorded credential in the database, and the person is told
+    "model unavailable".'
   remediation: Always read the tenant's providers; fail the run when one is recorded and the router is not keyed.
     Add a test.
+  evidence:
+  - pytest:tests/unit/test_router.py::test_g06_07_with_tenant_keys_off_a_recorded_key_is_refused_and_the_platforms_key_is_not_used
 - id: G06-08
   name: Public network ingress
   severity: high
@@ -1341,14 +1368,15 @@ controls:
   environments:
   - LOCAL
   level: 2
-  implemented: partial
+  implemented: 'yes'
   evidence:
   - pytest:tests/integration/test_agent.py::test_t17_a_model_that_never_stops_calling_tools_is_stopped_at_the_limits
   - pytest:tests/integration/test_agent.py::test_a_rejected_call_does_not_run_and_the_model_is_told
   - pytest:tests/integration/test_golden.py::test_golden[billing-does-not-convert]
-  gap: tool_policy matches an approval by the model's tool-call id and does not compare the approval's tool name;
-    a reading tool under approval does not consume it, so a repeated id would run without a new approval. Writing
-    tools are protected by the action hash.
+  - pytest:tests/unit/test_run_bounds.py::test_an_approval_counts_once_and_only_for_the_tool_it_was_given_for
+  - pytest:tests/integration/test_agent.py::test_an_approval_of_a_tool_that_reads_is_used_once_and_a_repeated_call_id_does_not_run
+  gap: An approval is bound to tool, arguments, run and call id by its hash and used once, for reading tools too.
+    An executor that dies between using it and the checkpoint makes the replay answer "not approved" (it fails closed).
   remediation: Compare approval.tool with the call's tool and refuse a repeated call id; test it.
   owasp:
   - ASI02
@@ -1415,10 +1443,10 @@ controls:
   evidence:
   - pytest:tests/integration/test_agent.py::test_input_is_checked_before_any_model_sees_it
   - pytest:tests/integration/test_api_runs.py::test_t20_what_people_write_and_their_tokens_stay_out_of_the_logs
-  gap: 'DEFECT (read in code, not reproduced): secrets are masked in the newest message only. A secret typed in
-    an earlier turn is loaded raw from history and sent to the model provider. The cited test has one turn. Raw
-    text is also in agent.message and the first checkpoint. With TRACE_CONTENT=true traces are not redacted, although
-    THREAT_MODEL B8 says they are.'
+  - pytest:tests/unit/test_run_bounds.py::test_a_secret_written_in_an_earlier_turn_is_masked_before_any_model_reads_it
+  - pytest:tests/integration/test_agent.py::test_a_secret_of_an_earlier_turn_is_masked_before_any_model_reads_it
+  gap: 'Fixed 2026-12-23: every turn the model reads is masked, not only the newest. Still raw: agent.message (the
+    person''s own words), the first checkpoint of a run, and traces when TRACE_CONTENT=true.'
   remediation: Apply SECRETS to every HumanMessage in precheck (or in _first_input); add a two-turn test; redact
     trace content or forbid TRACE_CONTENT outside local.
   owasp:
@@ -3053,8 +3081,8 @@ controls:
   - task:check
   - probe:settings-files-untracked
   - probe:ci-scans-secrets
-  gap: Secret scan not in CI; server secrets are env vars although ADR-0019 says secret files; no rotation schedule
-    or secret store
+  gap: The secret scan runs in CI since 2026-12-23. Server secrets are env vars although ADR-0019 says secret files;
+    no rotation schedule or secret store.
   remediation: Run gitleaks in CI; use compose secrets or a secret manager on servers
 - id: G11-03
   name: Dependency pinning
@@ -3068,8 +3096,8 @@ controls:
   evidence:
   - probe:lockfile
   - probe:images-pinned
-  gap: Only CI and the image build enforce the lock; no local command proves it; some compose images are untagged
-    or major-tag
+  gap: Only CI and the image build enforce the lock; no local command proves it. docker.io/redis:7 follows a major
+    tag.
   remediation: Add `uv lock --check` to tasks.py check; pin all images by digest
 - id: G11-04
   name: Image scanning
@@ -3347,9 +3375,12 @@ controls:
   - VPS
   - CLOUD
   level: 2
-  implemented: 'no'
-  gap: WATCHED holds no knowledge adapter, appliance override or bootstrap file; results do not record the RAG provider.
+  implemented: 'yes'
+  gap: The knowledge adapters, the appliance's set-up and the gateway's models are watched by eval-gate, and a result
+    records the knowledge provider and embedding model. The appliance's image tag is not watched.
   remediation: Add them to WATCHED and record provider and embedding model in results.
+  evidence:
+  - probe:knowledge-watched
 - id: G11-27
   name: The certification command gates CI with its exit code
   severity: high
@@ -3444,9 +3475,12 @@ controls:
   - LOCAL
   - CLOUD
   level: 2
-  implemented: 'no'
-  gap: ci.yml has no schedule trigger
+  implemented: 'yes'
+  gap: 'CI runs every night (static gates, advisories, integration, image scan). No live evaluation is scheduled:
+    it needs provider keys on the runner.'
   remediation: Add a cron trigger for tests, audits and the live run
+  evidence:
+  - probe:ci-scheduled
 - id: G12-08
   name: Risk acceptance
   severity: high
@@ -3727,7 +3761,8 @@ controls:
   - attest:production-approval
 - id: G09-42
   name: The provider account carries five people who send without pause
-  description: Measured, not assumed - the configured account's calls a minute against what five concurrent conversations need.
+  description: Measured, not assumed - the configured account's calls a minute against what five concurrent conversations
+    need.
   severity: high
   scope: platform
   environments:
@@ -3737,8 +3772,13 @@ controls:
   - PRODUCTION
   level: 3
   implemented: 'no'
-  gap: 'Measured 2026-12-22 (five-users without --pace): the configured Gemini key is a free-tier key of 15 requests a minute for each model; 9 of 51 runs failed after 35 refused attempts on both models of the chain. The test passes only when the five send together once a minute.'
-  remediation: A paid provider account (or a second provider in the chain) sized for the expected calls a minute; then run five-users without --pace.
+  gap: 'Measured 2026-12-22 (five-users without --pace): the configured Gemini key is a free-tier key of 15 requests
+    a minute for each model; 9 of 51 runs failed after 35 refused attempts on both models of the chain. The test
+    passes only when the five send together once a minute. Since 2026-12-23 Claude answers and Voyage embeds: unpaced
+    five-user use was not measured again, because the Voyage key (no payment method) allows 3 requests a minute,
+    which five people exceed at once.'
+  remediation: A paid provider account (or a second provider in the chain) sized for the expected calls a minute;
+    then run five-users without --pace.
 - id: G08-29
   name: A refused call waits as long as the provider asks before it is tried again
   description: A 429 names when to retry; trying sooner spends the attempts and fails the run.
@@ -3750,6 +3790,13 @@ controls:
   - CLOUD
   - PRODUCTION
   level: 3
-  implemented: 'no'
-  gap: 'models/router.py retries after 0.2 s to 10 s and does not read the provider''s retry delay (27 to 43 s in the refusals measured on 2026-12-22), so three attempts and the fallback are used up within seconds.'
-  remediation: Read the retry delay of a rate-limit refusal and either wait (within the run's time limit) or end the run with a reason the person can act on; queue instead of failing when the tenant is under its own limit.
+  implemented: 'yes'
+  gap: 'The asked delay is waited for up to 60 s a call; beyond that the next model is asked and the refused one
+    rests. Proven with constructed refusals only: not seen against a real provider refusal, and whether the gateway
+    forwards a retry-after header is unchecked. The run still ends "model unavailable" rather than being queued.'
+  remediation: Read the retry delay of a rate-limit refusal and either wait (within the run's time limit) or end
+    the run with a reason the person can act on; queue instead of failing when the tenant is under its own limit.
+  evidence:
+  - pytest:tests/unit/test_router.py::test_g08_29_a_refusal_is_waited_out_for_as_long_as_the_provider_asks
+  - pytest:tests/unit/test_router.py::test_g08_29_a_wait_beyond_the_bound_sends_the_call_to_the_next_model
+  - pytest:tests/unit/test_router.py::test_g08_29_the_delay_is_read_from_the_header_or_the_body_and_from_nothing_else

@@ -124,7 +124,11 @@ async def value(conn: Any, query: str) -> Any:
     return row["v"]
 
 
-SPEC = load_spec("agents/support.yaml")
+# The shipped agent on the two profile names these tests build their routers of: which provider the
+# release answers with (agents/support.yaml) is not what they are about, and every model here is the mock
+SPEC = load_spec("agents/support.yaml").model_copy(
+    update={"profile": "balanced", "triage_profile": "economy"}
+)
 ROUTED = SPEC.model_copy(update={"routing": ROUTING})
 PRICES = load_prices("agents/prices.yaml")
 BUDGETS = {"USER": Decimal(1000), "TENANT": Decimal(1000)}

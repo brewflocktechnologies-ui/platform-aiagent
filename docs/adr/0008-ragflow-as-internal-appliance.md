@@ -51,7 +51,7 @@ Hands-on checks, on v1.1.0:
 |---|---|
 | Headless bootstrap of the service account and key | **Possible.** The admin API (port 9381) creates the account; `POST /api/v1/system/keys` with the account's session creates the key. Neither is in the vendor's documentation; both were read from its router source and are used by `knowledge/ragflow/bootstrap.py`. An upgrade must re-check them |
 | Default model configuration without the UI | **Possible**, same way: provider `OpenAI-API-Compatible`, an instance pointing at our gateway, `PATCH /api/v1/models/default` |
-| Model calls through the gateway (decision 7) | **Done** for embeddings (`gemini-embedding-001`). No reranker: the provider has none. RAGFlow holds the gateway's one key, because the gateway has no database for per-caller keys yet (ADR-0012) |
+| Model calls through the gateway (decision 7) | **Done** for embeddings (`voyage-4` of Voyage AI since 2026-12-23, `gemini-embedding-001` before). No reranker is used. RAGFlow holds the gateway's one key, because the gateway has no database for per-caller keys yet (ADR-0012) |
 | Advisories in the pinned tag | Image scan (Trivy, fixable, HIGH and CRITICAL): 0 critical, 12 high. The eight published advisories were not matched one by one |
 | Shape of positions | Empty for Markdown. PDF was not ingested |
 | Metadata filters | Not used: not checked |

@@ -1,5 +1,6 @@
 """One executing segment of a run: the graph, on the run's own checkpoint thread, until it ends or pauses."""
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -20,10 +21,18 @@ from agent_platform.persistence.db import Pool, tenant_transaction
 from agent_platform.persistence.ledger import BudgetExceeded
 from agent_platform.persistence.runs import Claim
 from agent_platform.runtime import prompts, remember, retrieval
-from agent_platform.runtime.graph import Cancelled, Deps, State, _guarded, build
+from agent_platform.runtime.graph import (
+    TIME_LIMIT,
+    Cancelled,
+    Deps,
+    State,
+    _guarded,
+    build,
+    recursion_limit,
+)
 from agent_platform.runtime.lifecycle import Outcome, Segment
 from agent_platform.runtime.specs import Specs
-from agent_platform.safety import SECRETS
+from agent_platform.safety import SECRETS, without_rules
 from agent_platform.spec import AgentSpec
 from agent_platform.tools.registry import Tool
 
@@ -89,20 +98,25 @@ class Agent:
             return None
 
         try:
-            note, _ = await self._router.stream(
-                spec.triage_profile,
-                prompts.episode(clean),
-                [],
-                300,
-                unseen,
-                meter,
-                keys=await self._keys(mine),
-            )
+            # ponytail: the limit of one attempt. A close run starts again after a crash and keeps no
+            # count of its own; it is one model call, recovered a bounded number of times
+            async with asyncio.timeout(spec.limits.max_run_seconds):
+                note, _ = await self._router.stream(
+                    spec.triage_profile,
+                    prompts.episode(clean),
+                    [],
+                    300,
+                    unseen,
+                    meter,
+                    keys=await self._keys(mine),
+                )
+        except TimeoutError:
+            return Outcome("failed", reason=TIME_LIMIT)
         except BudgetExceeded as refused:
             return Outcome("failed", reason=f"budget: {refused.scope.lower()}")
         except ModelUnavailable, Unpriced:
             return Outcome("failed", reason="model unavailable")
-        summary = SECRETS.sub("[removed]", " ".join(note.text.split()))[:1200]
+        summary = without_rules(SECRETS.sub("[removed]", " ".join(note.text.split())))[:1200]
         if summary:
             async with segment.write() as conn:
                 await memory.store_episode(
@@ -142,8 +156,16 @@ class Agent:
         deps = Deps(spec, self._router, tools, segment, self._pool, self._prices, self._budgets, keys)
         async with checkpointer(self._checkpoints, mine.tenant_id, mine) as saver:
             graph = build(deps).compile(checkpointer=saver)
-            config: Any = {"configurable": {"thread_id": str(mine.run_id)}}
+            config: Any = {
+                "configurable": {"thread_id": str(mine.run_id)},
+                "recursion_limit": recursion_limit(spec.limits),
+            }
             snapshot = await graph.aget_state(config)
+            # What the run's steps have taken so far is in its checkpoint, whoever executed them: this
+            # segment gets the rest. Time spent waiting for a decision is in no step, so it is not counted.
+            # ponytail: a step an executor died in is counted from its start again; at most a step's own
+            # time, as often as a run is recovered
+            left = spec.limits.max_run_seconds - snapshot.values.get("spent_ms", 0) / 1000
             given: State | Command[Any] | None
             if not snapshot.values:
                 given = await self._first_input(segment, spec)
@@ -152,14 +174,21 @@ class Agent:
             else:
                 given = None  # an executor died mid-run: go on from the last checkpoint
             try:
-                # "sync": a step's checkpoint is stored before the next step starts
-                state = (
-                    snapshot.values
-                    if given is None and not snapshot.next
-                    else await graph.ainvoke(given, config, durability="sync")
-                )
+                async with asyncio.timeout(max(left, 0)) as clock:
+                    # "sync": a step's checkpoint is stored before the next step starts
+                    state = (
+                        snapshot.values
+                        if given is None and not snapshot.next
+                        else await graph.ainvoke(given, config, durability="sync")
+                    )
             except Cancelled:
                 return Outcome("cancelled")
+            except TimeoutError:
+                if not clock.expired():  # a timeout of something inside, not the run's
+                    raise
+                # Cut where it was: a change a tool was making is rolled back with its transaction, and a
+                # model call in flight is charged in full by the reaper, as after a crash
+                return Outcome("failed", reason=TIME_LIMIT)
         if state.get("__interrupt__"):
             return Outcome("paused")
         if state.get("outcome") == "failed":

@@ -34,6 +34,7 @@ Copy-Item .env.example .env
 |---|---|
 | `AGENT_DB_PASSWORD` | The password of the database login `agent_app`. Any value; step 2 creates the login with it |
 | `GEMINI_API_KEY` | The provider key. **Only the gateway container reads it**, never the agent |
+| `VOYAGE_API_KEY` | For knowledge only: the embedding model `voyage-4`. A model API key of MongoDB Atlas; without a payment method there it answers three requests a minute |
 | `COMPOSE_PROFILES=models` | Starts the model gateway with the service |
 | `MODEL_GATEWAY_URL=http://model-gateway:4000` | Where the agent sends model calls |
 | `LITELLM_MASTER_KEY` | Any long random value starting `sk-`. The agent holds this, never the provider key |

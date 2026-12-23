@@ -733,3 +733,26 @@ def _cancelled(text: bytes) -> float:
         if line.startswith('agent_runs_total{agent="shipped",outcome="cancelled"}'):
             return float(line.rsplit(" ", 1)[1])
     return 0.0
+
+
+def test_a_stopped_release_claims_no_run_and_the_run_goes_on_when_it_is_switched_on(db: Any) -> None:
+    """RUNS_ENABLED=false (part of G01-10): the run stays queued with its work row, for whoever is on."""
+
+    async def work(pool: Pool) -> None:
+        async def never(_segment: Segment) -> Outcome:
+            raise AssertionError("a stopped release executes nothing")
+
+        stopped = Runs(pool, "stopped", never, enabled=False)
+        run_id = await new_run(pool)
+        assert await stopped.kick(A, run_id) is False
+        await settle(stopped)
+        assert await status(pool, run_id) == "QUEUED"
+        assert await work_rows(pool, run_id) == 1 and await events(pool, run_id) == []
+
+        async def done(_segment: Segment) -> Outcome:
+            return DONE
+
+        await settle(Runs(pool, "on-again", done), 1)
+        assert await status(pool, run_id) == "COMPLETED"
+
+    db(work)

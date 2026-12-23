@@ -163,6 +163,9 @@ async def send_message(
     """Stores the message and queues its run. The answer arrives on the event stream. Sent again with the
     same `Idempotency-Key`, it answers with the run the first one started and starts nothing."""
     settings = request.app.state.settings
+    if not settings.runs_enabled:
+        # The stop for the whole release: nothing is stored, so nothing waits to be answered later
+        raise ApiError(503, "RUNS_DISABLED", "Answering is switched off for now; try again later")
     limits = (settings.rate_user_per_minute, settings.rate_tenant_per_minute)
     asked = hashlib.sha256(f"{conversation_id}\n{body.text}".encode()).hexdigest()
     try:

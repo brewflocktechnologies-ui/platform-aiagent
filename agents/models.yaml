@@ -13,4 +13,40 @@ providers:
   anthropic: [claude-sonnet-5-5, claude-haiku-5-5]
 # The judge of the live evaluation (ADR-0023): one model, pinned. It is no profile, so no agent can use it.
 # Scores of two judges are not compared: changing this line starts a new baseline.
-judge: gemini-3.5-flash-lite
+judge: claude-haiku-5-5
+# What each model is known to do, asked through the gateway (G02-17). `true`: seen working on this
+# installation, and docs/testing/TEST_REPORT.md says where. `false`: the provider refuses it. `unknown`, or
+# left out: never tried here. A definition is published only when every model of its profiles is `true`
+# for what it asks (runtime/validate.py), so `unknown` refuses as `false` does: after a live check that
+# shows it working, change it here and record the check in the test report. Never from a vendor's page alone.
+# `context_tokens` is the largest `limits.max_context_tokens` a definition may ask of the model.
+capabilities:
+  gemini-3.5-flash-lite:
+    streaming: true          # model-check: a streamed call reports its usage; e2e: several message.delta
+    tools: true              # smoke, e2e: answered through clock_now and knowledge_search
+    response_format: true    # an agent with an answer shape answered valid JSON at the first attempt
+    temperature: unknown     # test report: "not run, not verified: temperature on a real model"
+    top_p: unknown           # never sent to a real model
+    context_tokens: 12000    # the budget of the live runs; a context that reaches it was never sent
+  gemini-3.1-flash-lite:
+    streaming: true          # model-check, as above
+    tools: true              # the economy profile answered "what time is it" through the tool (Phase 3)
+    response_format: unknown # the shaped agent was answered by gemini-3.5-flash-lite
+    temperature: unknown
+    top_p: unknown
+    context_tokens: 12000    # as above
+  # Claude, measured on 2026-12-23 with the platform's key (uv run tasks.py model-check, eval-live)
+  claude-sonnet-5-5:
+    streaming: true          # model-check: a streamed call reports its usage
+    tools: true              # model-check: called a tool with the arguments asked for; eval-live: 28 of 29
+    response_format: true    # model-check: answered in the shape asked for
+    temperature: false       # refused with 400 by the vendor (certification control G02-17)
+    top_p: false             # the same
+    context_tokens: 12000    # the budget of the live runs; a context that reaches it was never sent
+  claude-haiku-5-5:
+    streaming: true          # model-check, as above
+    tools: true              # model-check, as above
+    response_format: true    # model-check, as above
+    temperature: false
+    top_p: false
+    context_tokens: 12000    # as above

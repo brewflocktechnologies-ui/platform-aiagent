@@ -18,7 +18,7 @@ from agent_platform.api.auth import TokenVerifier
 from agent_platform.cost import load_prices
 from agent_platform.knowledge import Knowledge
 from agent_platform.knowledge.providers import connect
-from agent_platform.models.catalogue import chains, offered, own, providers
+from agent_platform.models.catalogue import capabilities, chains, offered, own, providers
 from agent_platform.models.router import Router
 from agent_platform.models.vault import Vault
 from agent_platform.observability import metrics, tracing
@@ -82,7 +82,13 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
         await saved.open(wait=False)
         # Every profile of the release, not only the shipped agent's: a tenant's own agent may use any
         keyed = own(settings)
-        router = Router(chains(settings, spec.profiles | offered(settings)), own=keyed)
+        # With a gateway the router knows whose each model is: a tenant that recorded its own key is then
+        # never answered with the platform's, whether tenant keys are switched on or not (G06-07)
+        router = Router(
+            chains(settings, spec.profiles | offered(settings)),
+            own=keyed,
+            providers=providers(settings) if settings.model_gateway_url else {},
+        )
         # Tenants' own provider keys go to the gateway and nowhere else (ADR-0024)
         gateway_key = settings.model_gateway_key
         app.state.vault = vault = (
@@ -110,6 +116,7 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
             prices=prices,
             max_run_cost=settings.agent_max_run_cost,
             providers=providers(settings) if settings.model_gateway_url else {},
+            capabilities=capabilities(settings),
         )
         app.state.agent = agent
         app.state.runs = Runs(
@@ -121,6 +128,7 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
             max_active=settings.max_active_runs,
             idle_hours=spec.memory.idle_close_hours,
             remember=spec.memory.episodes,
+            enabled=settings.runs_enabled,
         )
         app.state.listener = Listener(settings)
         listening = asyncio.create_task(app.state.listener.run()) if settings.run_workers else None

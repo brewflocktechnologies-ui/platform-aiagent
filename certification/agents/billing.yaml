@@ -17,7 +17,7 @@ autonomy: assisted
 provider: gemini
 credential: platform:GEMINI_API_KEY
 rag_provider: ragflow
-embedding: gemini-embedding-001
+embedding: voyage-4
 knowledge: A tenant's customer-audience datasets only; for certification evals/knowledge/corpus
 tool_scopes:
   knowledge_search: read

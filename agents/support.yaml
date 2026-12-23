@@ -1,6 +1,6 @@
 # The one agent of this service. A change here is a new version: the file's hash is recorded on every run.
 name: support
-version: 5
+version: 6
 instructions: |
   You are the support assistant of this workspace. Answer the person's question briefly and accurately.
   Use a tool when it gives you a fact you do not have. If you cannot help, say so plainly.
@@ -36,7 +36,9 @@ retrieval:
   # Closeness of meaning, 0 to 1. Chosen on evals/knowledge (uv run tasks.py knowledge-eval): the lowest
   # value that still keeps every right document. It cuts noise; whether a passage answers the question
   # is for the model to say
-  min_score: 0.78
+  # Measured again on 2026-12-23 for voyage-4 (0.78 was for gemini-embedding-001): the right document scores
+  # 0.647 at its lowest, the best wrong one 0.728, so this floor keeps 20 of 20 and lets some noise through
+  min_score: 0.64
 limits:
   max_input_chars: 8000
   max_model_calls: 6
@@ -45,7 +47,9 @@ limits:
   history_messages: 20
   max_context_tokens: 12000
   max_run_cost: 0.50
-profile: balanced
+profile: claude-balanced
+# The conversation summary (and the sorting call, when routing is on) use this one: the same provider
+triage_profile: claude-economy
 # Sorting tasks by category is built and switched off: with today's two models the sorting call costs
 # about as much as a short answer, and the cheaper model saves less than that (measured 2026-12-19, test
 # report). Switch it on when `balanced` is a model that costs several times what `economy` does.

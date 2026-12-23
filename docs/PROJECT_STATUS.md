@@ -1,7 +1,11 @@
 # Project status
 
-Updated: 2026-12-22. Phase 6 (final verification) done but for two criteria (B's last mile, N). Phases 1 to 5 are built, the
+Updated: 2026-12-23. Phase 6 (final verification) done but for two criteria (B's last mile, N). Phases 1 to 5 are built, the
 four cross-repository pull requests are merged, and this repository's work is on its `dev`.
+
+## Local fixes and Claude (2026-12-23, `story/aiagent-local-verified`)
+
+The agent of the release runs on Claude (`claude-balanced`, summary `claude-economy`, judge `claude-haiku-5-5`) with Voyage `voyage-4` embeddings. Fixed from the certification findings: run time limit, step limit, secrets of earlier turns masked for the model, single-use approvals for reading tools, a release-wide stop (`RUNS_ENABLED`), the provider's retry delay, no silent platform key, declared model capabilities. Result of `local-full`, recorded: **platform FAIL, level 0, 152 PASS / 57 FAIL / 70 NOT_TESTED of 282; support FAIL, level 1, 10 / 3 / 5 of 18. Not locally verified.** Live evaluation 29 of 29 four times. What stops it: capabilities not built (stop per tenant, platform spending ceiling, embedding and judge metering, gateway keys, retention and deletion, escalation, owners), the Voyage key's limit of 3 requests a minute (five-user test), and one unstable line of `memory-check`. Detail: `docs/testing/TEST_REPORT.md`, last section.
 
 ## Certification (PRODUCTOPS-53, 2026-12-22)
 
@@ -141,7 +145,7 @@ Known limits of this slice:
 |---|---|---|
 | RAGFlow v1.1.0 as a private appliance: the vendor's Compose files unchanged, our override (no host port, own passwords, memory limits) | `knowledge/ragflow/` | Runs: six containers, 2.5 GiB measured. With everything else of this service and the platform: 6.0 GiB |
 | Setup without its web pages: account, API key, our model gateway as its embedding provider | `knowledge/ragflow/bootstrap.py`, `tasks.py knowledge-up` | Works, and is safe to run again. Closes the open check of ADR-0008 |
-| Embedding model through the gateway (`gemini-embedding-001`) | `gateway/config.yaml` | RAGFlow holds the gateway key, never a provider key |
+| Embedding model through the gateway (`voyage-4`) | `gateway/config.yaml` | RAGFlow holds the gateway key, never a provider key |
 | Knowledge port, RAGFlow adapter, in-memory stand-in for tests | `knowledge/` | 12 unit tests |
 | Tenant to dataset map, one dataset per tenant and audience; a dataset can belong to one tenant only | `agent.knowledge_source` (`platform-db` V64), `persistence/knowledge.py` | Row-level security; unique on the dataset |
 | Ingestion command | `agent_platform/ingest.py`, `tasks.py knowledge-ingest` | Used by the live checks |

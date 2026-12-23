@@ -5,13 +5,29 @@ from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
+import httpx2
+import openai
 import pytest
 from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk
 from pydantic import Field
 
 from agent_platform.models.mock import MockChatModel
-from agent_platform.models.router import ModelUnavailable, Own, Router, transient
+from agent_platform.models.router import (
+    PATIENCE,
+    ModelUnavailable,
+    Own,
+    OwnKeyUnusable,
+    Router,
+    asked_wait,
+    transient,
+)
+
+
+@pytest.fixture(autouse=True)
+def steady(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No jitter unless a test asks for it: a wait is then exactly what the rule says."""
+    monkeypatch.setattr("agent_platform.models.router.random.random", lambda: 0.0)
 
 
 class Scripted(MockChatModel):
@@ -93,6 +109,76 @@ def test_a_rate_limit_is_waited_out_longer_than_a_dropped_connection(monkeypatch
     ask(Router({"p": [("a", Scripted(script=[ConnectionError(), ConnectionError()]))]}, backoff=0.2))
     ask(Router({"p": [("a", Scripted(script=[Limited()] * 2))]}, backoff=4))
     assert waited == [2, 4, 0.2, 0.4, 10, 10]
+
+
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Every wait of the router, recorded instead of slept."""
+    waited: list[float] = []
+
+    async def record(seconds: float) -> None:
+        waited.append(seconds)
+
+    monkeypatch.setattr("agent_platform.models.router.asyncio.sleep", record)
+    return waited
+
+
+def refusal(headers: dict[str, str] | None = None, body: object = None) -> openai.RateLimitError:
+    """A 429 as the client of the gateway raises it."""
+    answer = httpx2.Response(429, headers=headers, request=httpx2.Request("POST", "http://gateway:4000/v1"))
+    return openai.RateLimitError("Rate limited", response=answer, body=body)
+
+
+# What the gateway passed on from Gemini on 2026-12-22, shortened: the provider's body, quoted in a message
+GEMINI = {
+    "message": 'litellm.RateLimitError: {\\"error\\": {\\"details\\": [{\\"retryDelay\\": \\"27s\\"}]}}'
+}
+
+
+def test_g04_08_a_wait_is_longer_by_a_random_share_that_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    waited = waits(monkeypatch)
+    for share in (1.0, 0.5):
+        monkeypatch.setattr("agent_platform.models.router.random.random", lambda share=share: share)
+        ask(Router({"p": [("a", Scripted(script=[Limited(), Limited()]))]}, backoff=0.2))
+    assert waited == [2.5, 5, 2.25, 4.5]  # never more than a quarter over 2 s and 4 s
+
+
+def test_g08_29_a_refusal_is_waited_out_for_as_long_as_the_provider_asks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waited = waits(monkeypatch)
+    first = Scripted(script=[refusal({"retry-after": "30"}), refusal(body=GEMINI)])
+    _, attempts, _ = ask(Router({"p": [("a", first), ("b", Scripted())]}, backoff=0.2))
+    assert waited == [30, 27]  # not the 2 s and 4 s of a refusal that says nothing
+    assert attempts == [("a", False), ("a", False), ("a", True)]
+
+
+def test_g08_29_a_wait_beyond_the_bound_sends_the_call_to_the_next_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waited = waits(monkeypatch)
+    first, second = Scripted(script=[refusal({"retry-after": str(PATIENCE + 1)})]), Scripted()
+    router = Router({"p": [("a", first), ("b", second)]})
+    assert ask(router)[1] == [("a", False), ("b", True)] and waited == []  # no attempt spent on waiting
+    assert ask(router)[1] == [("b", True)] and first.calls == 1  # and left alone meanwhile
+    # The bound is of one model call, not of one wait: 43 s twice is more than it
+    twice = Scripted(script=[refusal({"retry-after": "43"}), refusal({"retry-after": "43"})])
+    assert ask(Router({"p": [("a", twice), ("b", Scripted())]}))[1] == [
+        ("a", False),
+        ("a", False),
+        ("b", True),
+    ]
+    assert waited == [43]
+
+
+def test_g08_29_the_delay_is_read_from_the_header_or_the_body_and_from_nothing_else() -> None:
+    assert asked_wait(refusal({"retry-after": "30"})) == 30
+    assert asked_wait(refusal({"retry-after-ms": "1500", "retry-after": "9"})) == 1.5
+    assert asked_wait(refusal(body=GEMINI)) == 27
+    assert asked_wait(refusal(body={"message": "Please retry in 42.5s."})) == 42.5
+    # A date, a number that is none, and a refusal that says nothing: the usual backoff
+    for unread in ({"retry-after": "Wed, 23 Dec 2026 10:00:00 GMT"}, {"retry-after": "nan"}, {}):
+        assert asked_wait(refusal(unread)) is None
+    assert asked_wait(Limited()) is None and asked_wait(TimeoutError()) is None
 
 
 def test_cost_13_a_request_refused_as_invalid_is_not_sent_to_another_model() -> None:
@@ -191,6 +277,29 @@ def test_what_a_tenants_key_does_to_a_model_is_not_held_against_it_for_others() 
     assert asked(router, (T1, frozenset({"anthropic"}))) == [("a", False), ("b", True)]
     assert asked(router, (T1, frozenset({"anthropic"}))) == [("b", True)]  # resting, for this tenant
     assert asked(router, (T2, frozenset())) == [("a", True)]  # and for nobody else
+
+
+def test_g06_07_with_tenant_keys_off_a_recorded_key_is_refused_and_the_platforms_key_is_not_used() -> None:
+    """An installation started without `compose.byok.yaml` answered a tenant that had given its own key
+    with the platform's key, and said nothing."""
+    shared = {"a": Scripted(), "b": Scripted()}
+    router = Router({"p": list(shared.items())}, providers={"a": "anthropic", "b": "anthropic"})
+    assert router.keyed  # so that a run reads which providers its tenant recorded a key for
+    assert not Router({"p": list(shared.items())}).keyed  # the mock model: of no provider
+
+    async def unseen(_: str) -> None:
+        return None
+
+    async def go(keys: tuple[UUID, frozenset[str]]) -> Any:
+        return await router.stream("p", [HumanMessage(content="hi")], [], 100, unseen, keys=keys)
+
+    with pytest.raises(OwnKeyUnusable) as refused:
+        asyncio.run(go((T1, frozenset({"anthropic"}))))
+    assert refused.value.code == "OWN_KEY_UNUSABLE" and isinstance(refused.value, ModelUnavailable)
+    assert (shared["a"].calls, shared["b"].calls) == (0, 0)
+    # A tenant that recorded none, or one for another provider, is answered as before
+    assert asked(router, (T2, frozenset())) == [("a", True)]
+    assert asked(router, (T2, frozenset({"gemini"}))) == [("a", True)]
 
 
 def test_an_attempt_answered_with_the_tenants_key_is_recorded_as_such() -> None:

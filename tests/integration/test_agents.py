@@ -12,12 +12,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_platform.persistence import agents, conversations
 from agent_platform.persistence.db import Pool, Principal, tenant_transaction
-from agent_platform.spec import digest_of
+from agent_platform.spec import digest_of, load_spec
 from tests.conftest import make_client
 from tests.integration.conftest import ALICE, NO_AGENTS, SPEC, A, B, admin, wipe
 
 pytestmark = pytest.mark.integration
-SHIPPED = SPEC.stored()
+# What the release ships, as the service itself reads it (SPEC is pinned to the profile names of the tests)
+SHIPPED = load_spec("agents/support.yaml").stored()
 FORGET = (
     f"DELETE FROM agent.memory_fact WHERE tenant_id IN ('{A}', '{B}'); "
     f"DELETE FROM agent.conversation WHERE tenant_id IN ('{A}', '{B}'); " + NO_AGENTS

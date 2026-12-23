@@ -15,9 +15,9 @@ sources:
   memory-check: {about: "A closed conversation is remembered, then forgotten", needs: [keycloak, service, model], paid: true, timeout: 600}
   mcp-check: {about: The local MCP server's tools answer a question, needs: [keycloak, service, model], paid: true, timeout: 600}
   model-check: {about: "Every configured model once plain and once streamed: usage and price against the gateway", needs: [service, model], paid: true, timeout: 300}
-  knowledge-eval: {about: Retrieval on the evaluation corpus in the real knowledge base, needs: [service, model, rag], paid: true, timeout: 900}
-  knowledge-check: {about: "Sources, tenant separation and the knowledge base stopped, live", needs: [keycloak, service, model, rag], paid: true, timeout: 900}
-  eval-live: {about: "The golden dataset on the real model and knowledge base, with the judge", needs: [keycloak, service, model, rag], paid: true, timeout: 1800, arguments: [--judge]}
+  knowledge-eval: {about: Retrieval on the evaluation corpus in the real knowledge base, needs: [service, model, rag], paid: true, timeout: 1800, arguments: [--pace, "21"]}
+  knowledge-check: {about: "Sources, tenant separation and the knowledge base stopped, live", needs: [keycloak, service, model, rag], paid: true, timeout: 900, arguments: [--pace, "25"]}
+  eval-live: {about: "The golden dataset on the real model and knowledge base, with the judge", needs: [keycloak, service, model, rag], paid: true, timeout: 3600, arguments: [--judge, --pace, "30"]}
   trace-check: {about: A run's trace against its ledger rows, needs: [keycloak, service, model, tracing], paid: true, timeout: 600}
   reconcile: {about: "The ledger of the day against Langfuse, run by run", needs: [service, tracing], timeout: 300}
   e2e: {about: "The eighteen steps end to end, with a restart while an approval is pending", needs: [keycloak, service, model], paid: true, timeout: 900}

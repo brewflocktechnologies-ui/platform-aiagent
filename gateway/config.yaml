@@ -21,10 +21,14 @@ model_list:
       model: anthropic/claude-haiku-5-5
       api_key: os.environ/ANTHROPIC_API_KEY
   # Used by RAGFlow, not by the agent (ADR-0008): what it embeds documents and questions with
-  - model_name: gemini-embedding-001
+  # Voyage AI, with a model API key of MongoDB Atlas (such a key is refused by api.voyageai.com). Vectors of
+  # two embedding models are not comparable: after changing this, every document is ingested again and
+  # retrieval.min_score of the agents is chosen again (uv run tasks.py knowledge-eval)
+  - model_name: voyage-4
     litellm_params:
-      model: gemini/gemini-embedding-001
-      api_key: os.environ/GEMINI_API_KEY
+      model: voyage/voyage-4
+      api_base: https://ai.mongodb.com/v1
+      api_key: os.environ/VOYAGE_API_KEY
 
 litellm_settings:
   num_retries: 0

@@ -19,7 +19,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
 EMAIL = "agent@platform.example"
-PROVIDER, INSTANCE, EMBEDDING = "OpenAI-API-Compatible", "gateway", "gemini-embedding-001"
+# The instance is named after its model: an appliance set up for an earlier model keeps that instance, unused
+PROVIDER, INSTANCE, EMBEDDING = "OpenAI-API-Compatible", "gateway-voyage-4", "voyage-4"
 KEY = serialization.load_pem_public_key(os.environ["RAGFLOW_PUBLIC_PEM"].encode())
 
 

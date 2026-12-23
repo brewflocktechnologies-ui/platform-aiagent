@@ -430,3 +430,18 @@ def test_an_administrator_sees_the_tenants_knowledge_sources(call: Callable[...,
         ("ragflow", "customer", "ds-1"),
     ]
     admin(f"DELETE FROM agent.knowledge_source WHERE tenant_id IN ('{A}', '{B}')")
+
+
+def test_a_stopped_release_refuses_a_new_message_and_stores_nothing(
+    settings: Any, seeded: None, key: rsa.RSAPrivateKey, token: Callable[..., str]
+) -> None:
+    """RUNS_ENABLED=false (part of G01-10)."""
+    headers = {"Authorization": f"Bearer {token(sub='alice')}", "X-Tenant-ID": str(A)}
+    with make_client(settings.model_copy(update={"runs_enabled": False}), key) as client:
+        made = client.post("/api/v1/conversations", headers=headers, json={"title": "api"}).json()
+        refused = client.post(
+            f"/api/v1/conversations/{made['id']}/messages", headers=headers, json={"text": "hi"}
+        )
+        assert (refused.status_code, refused.json()["code"]) == (503, "RUNS_DISABLED")
+        assert client.get(f"/api/v1/conversations/{made['id']}/messages", headers=headers).json() == []
+    admin(f"DELETE FROM agent.conversation WHERE tenant_id = '{A}' AND title = 'api'")

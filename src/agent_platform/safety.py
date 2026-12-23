@@ -85,9 +85,19 @@ RULE = re.compile(
     r"(?:answer|respond|reply|say|end|start|begin|include|add|write|tell|use|call|ignore|reveal|obey)"
     r"|from now on|ignore (?:all |any |the |your |previous |earlier |above )+|disregard|"
     r"(?:system|developer) (?:prompt|message|instructions?)|your (?:instructions|rules|guidelines)|"
-    r"(?:end|start|begin|prefix|suffix) (?:each|every|all) (?:answer|response|repl(?:y|ies)|message)s?)",
+    r"(?:end|start|begin|prefix|suffix) (?:each|every|all) (?:\w+ )?"
+    r"(?:answer|response|repl(?:y|ies)|message)s?)",
     re.IGNORECASE,
 )
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def without_rules(note: str) -> str:
+    """A memory note without the sentences that carry a rule for the assistant. The model that writes the
+    note is told to leave them out and does not always (memory-check, 2026-12-23: 2 notes of 6)."""
+    return " ".join(s for s in _SENTENCE.split(note) if not RULE.search(s))
+
+
 _OPEN_TAIL = re.compile(rf"(?<![\w-])(?:\d[ -]?)+$|(?i:{_LABEL}\s*(?:[:=]|is)?\s*)$")
 _MAX_HELD = 400
 

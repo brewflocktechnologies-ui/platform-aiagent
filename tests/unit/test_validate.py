@@ -4,11 +4,21 @@ from decimal import Decimal
 from typing import Any
 
 from agent_platform.cost import Prices
+from agent_platform.models import mock
 from agent_platform.runtime.validate import Offer, check
 from agent_platform.spec import Guardrails, load_spec
 
 SPEC = load_spec("agents/support.yaml")
 PRICE = {"input": Decimal("1"), "output": Decimal("1")}
+# As a provider that refuses sampling settings, and one whose answer shape was never tried
+CLAUDE: dict[str, bool | int | None] = {
+    "streaming": True,
+    "tools": True,
+    "response_format": True,
+    "temperature": False,
+    "top_p": False,
+    "context_tokens": 20_000,
+}
 OFFER = Offer(
     tools={},
     profiles={
@@ -20,6 +30,12 @@ OFFER = Offer(
     prices=Prices("test", dict.fromkeys(("sonnet", "haiku", "flash", "mock"), PRICE)),
     max_run_cost=Decimal("10"),
     providers={"sonnet": "anthropic", "haiku": "anthropic", "flash": "gemini"},
+    capabilities={
+        "sonnet": CLAUDE,
+        "haiku": CLAUDE,
+        "flash": dict.fromkeys(("streaming", "tools", "temperature"), True) | {"context_tokens": 20_000},
+        "mock": dict(mock.CAPABILITIES),
+    },
 )
 
 
@@ -48,3 +64,51 @@ def test_an_earlier_turn_is_read_by_every_model_call_as_the_agent_wants_it_read(
     plain = _guarded(said, Guardrails())
     assert "4111" not in plain and "jo@example.com" in plain
     assert "jo@example.com" not in _guarded(said, Guardrails(personal_data="redact"))
+
+
+SHAPE = {"response_schema": {"type": "object", "properties": {"answer": {"type": "string"}}}}
+
+
+def test_g02_17_a_definition_that_asks_what_a_model_of_its_profiles_cannot_do_is_refused() -> None:
+    """A Claude profile with sampling passed publication, and the vendor would then refuse every run."""
+    claude = {"profile": "claude", "triage_profile": "claude"}
+    assert problems(**claude, tools=[], output=SHAPE) == []
+    assert set(problems(**claude, sampling={"temperature": 0.2, "top_p": 0.9})) == {
+        (field, f"its model {model} does not support {setting}")
+        for field in ("profile", "triage_profile")
+        for model in ("sonnet", "haiku")
+        for setting in ("temperature", "top_p")
+    }
+    # Said of the profile that asks it, and of no other
+    assert problems(profile="claude", triage_profile="mock", sampling={"temperature": 0.2}) == [
+        ("profile", "its model sonnet does not support temperature"),
+        ("profile", "its model haiku does not support temperature"),
+    ]
+
+
+def test_g03_15_what_was_never_tried_on_a_model_is_refused_as_what_it_cannot_do() -> None:
+    gemini = {"profile": "gemini", "triage_profile": "gemini"}
+    assert problems(**gemini, sampling={"temperature": 0.2}) == []
+    assert problems(**gemini, output=SHAPE) == [
+        (field, "its model flash is not known to support response_format")
+        for field in ("profile", "triage_profile")
+    ]
+    wide = SPEC.limits.model_dump(mode="json") | {"max_context_tokens": 20_001}
+    assert problems(**gemini, limits=wide) == [
+        (field, "its model flash is given at most 20000 tokens (limits.max_context_tokens)")
+        for field in ("profile", "triage_profile")
+    ]
+
+
+def test_g02_17_a_model_whose_capabilities_are_not_declared_publishes_nothing() -> None:
+    """An offer made without capabilities knows the mock model only: nothing is assumed of a real one."""
+    bare = Offer(tools={}, profiles=OFFER.profiles, prices=OFFER.prices, max_run_cost=OFFER.max_run_cost)
+    definition = SPEC.stored() | {"tools": [], "routing": {}, "sampling": {"temperature": 0.2}}
+    mocked = definition | {"profile": "mock", "triage_profile": "mock"}
+    assert check(mocked | {"output": SHAPE}, bare)[1] == []
+    said = [(p.field, p.problem) for p in check(mocked | {"profile": "gemini"}, bare)[1]]
+    assert said == [
+        ("profile", "its model flash is not known to support streaming"),
+        ("profile", "its model flash is not known to support temperature"),
+        ("profile", "the context size of its model flash is not known"),
+    ]

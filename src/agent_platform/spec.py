@@ -24,6 +24,9 @@ class Limits(BaseModel):
     # What one answering call may be given, in estimated tokens: see prompts.fit for what goes first
     max_context_tokens: int = Field(default=12_000, gt=0)
     max_run_cost: Decimal = Field(gt=0)
+    # Seconds one run may spend executing, all its attempts together. Waiting for a person's decision, or
+    # for room on an instance, is not counted. Past it the run fails with the reason `graph.TIME_LIMIT`
+    max_run_seconds: int = Field(default=300, ge=1, le=3600)
 
 
 class Route(BaseModel):

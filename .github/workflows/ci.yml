@@ -3,6 +3,9 @@ on:
   pull_request:
   push:
     branches: [dev, main]
+  # Every night on the default branch: an advisory published since, or a moved action, is seen within a day
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -17,6 +20,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      # T20: no secret in any commit of the history (the same scan as `tasks.py check`)
+      - run: >
+          docker run --rm -v "$PWD:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e "GIT_CONFIG_VALUE_0=*"
+          ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --no-banner --redact=100
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
       - run: uv run ruff format --check .

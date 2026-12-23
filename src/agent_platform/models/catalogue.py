@@ -8,12 +8,17 @@ import yaml
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
-from agent_platform.models import vault
+from agent_platform.models import mock, vault
 from agent_platform.models.mock import MockChatModel
 from agent_platform.models.router import Own
 from agent_platform.settings import Settings
 
 type Chains = dict[str, list[tuple[str, BaseChatModel]]]
+# What a model is known to do: True, False (the provider refuses it) or None (never tried), by capability;
+# `context_tokens` is a number or None
+type Capabilities = dict[str, bool | int | None]
+CAPABILITIES = ("streaming", "tools", "response_format", "temperature", "top_p")
+MOCK = "mock"
 
 
 def offered(settings: Settings) -> set[str]:
@@ -25,6 +30,23 @@ def providers(settings: Settings) -> dict[str, str]:
     """Model -> the provider it is of, for the models a tenant's own key can answer (ADR-0024)."""
     listed = yaml.safe_load(Path(settings.models).read_text()).get("providers") or {}
     return {model: provider for provider, models in listed.items() for model in models}
+
+
+def capabilities(settings: Settings) -> dict[str, Capabilities]:
+    """Model -> what it is known to do (G02-17), for the mock model and every model the release declares.
+    Whatever is not plainly `true` or `false` there is unknown, and a model that is not declared is
+    unknown in everything: a definition that needs it is not published (runtime/validate.py)."""
+    listed = yaml.safe_load(Path(settings.models).read_text()).get("capabilities") or {}
+    found: dict[str, Capabilities] = {MOCK: dict(mock.CAPABILITIES)}
+    for model, said in listed.items():
+        said = said if isinstance(said, dict) else {}
+        known: Capabilities = {
+            name: v if isinstance(v := said.get(name), bool) else None for name in CAPABILITIES
+        }
+        size = said.get("context_tokens")
+        known["context_tokens"] = size if isinstance(size, int) and not isinstance(size, bool) else None
+        found[model] = known
+    return found
 
 
 def _client(settings: Settings, model: str) -> BaseChatModel:
@@ -46,10 +68,16 @@ def own(settings: Settings) -> Own | None:
 
 def chains(settings: Settings, profiles: set[str]) -> Chains:
     if not settings.model_gateway_url:
-        return {profile: [("mock", MockChatModel())] for profile in profiles}
+        return {profile: [(MOCK, MockChatModel())] for profile in profiles}
     if settings.model_gateway_key is None:
         raise ValueError("MODEL_GATEWAY_URL is set without MODEL_GATEWAY_KEY")
     listed = yaml.safe_load(Path(settings.models).read_text())["profiles"]
     if missing := profiles - set(listed):
         raise ValueError(f"{settings.models} has no models for {sorted(missing)}")
+    # Every call is streamed (models/router.py): a model that is not declared, or declared unable to
+    # stream, stops the start instead of failing every run
+    known = capabilities(settings)
+    models = {model for chain in listed.values() for model in chain}
+    if unfit := sorted(m for m in models if m not in known or known[m]["streaming"] is False):
+        raise ValueError(f"{settings.models} declares no capabilities, or no streaming, for {unfit}")
     return {name: [(model, _client(settings, model)) for model in models] for name, models in listed.items()}

@@ -13,6 +13,7 @@ from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, ValidationError
 
 from agent_platform.cost import Prices
+from agent_platform.models import mock
 from agent_platform.spec import Definition
 from agent_platform.tools.registry import Tool
 
@@ -68,6 +69,11 @@ class Offer:
     max_run_cost: Decimal
     # model -> the provider it is of (ADR-0024). A model that is not listed has none (the mock model)
     providers: dict[str, str] = default(default_factory=dict)
+    # model -> what it is known to do (`models.catalogue.capabilities`). A model that is not listed is
+    # known to do nothing, so an offer made without this publishes on the mock model only
+    capabilities: dict[str, dict[str, bool | int | None]] = default(
+        default_factory=lambda: {"mock": dict(mock.CAPABILITIES)}
+    )
 
 
 def check(definition: dict[str, Any], offer: Offer) -> tuple[Definition | None, list[Problem]]:
@@ -132,6 +138,31 @@ def check(definition: dict[str, Any], offer: Offer) -> tuple[Definition | None, 
             )
     if len(whose["profile"]) > 1:
         found.append(Problem(field="profile", problem="its models are of more than one provider"))
+    # Every model of every profile can be given the answering call (a fallback, a routed task, a run short
+    # of budget answered by `triage_profile`), so each must be known to do what the definition asks: a
+    # provider would refuse the request, on every run (G02-17, G03-15)
+    asks = {
+        "streaming": True,
+        "tools": bool(parsed.tools),
+        "response_format": parsed.output.response_schema is not None,
+        "temperature": parsed.sampling.temperature is not None,
+        "top_p": parsed.sampling.top_p is not None,
+    }
+    for field, profile in named.items():
+        for model in offer.profiles.get(profile, []):
+            known = offer.capabilities.get(model, {})
+            for need, asked in asks.items():
+                if asked and known.get(need) is not True:
+                    state = "does not support" if known.get(need) is False else "is not known to support"
+                    found.append(Problem(field=field, problem=f"its model {model} {state} {need}"))
+            size = known.get("context_tokens")
+            if size is None:
+                found.append(
+                    Problem(field=field, problem=f"the context size of its model {model} is not known")
+                )
+            elif parsed.limits.max_context_tokens > size:
+                problem = f"its model {model} is given at most {size} tokens (limits.max_context_tokens)"
+                found.append(Problem(field=field, problem=problem))
     for name, most in ceilings(offer).items():
         if getattr(parsed.limits, name) > most:
             found.append(Problem(field=f"limits.{name}", problem=f"at most {most}"))

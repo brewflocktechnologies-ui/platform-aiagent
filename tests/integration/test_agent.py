@@ -379,7 +379,7 @@ def test_a_task_is_sorted_by_the_cheap_model_and_answered_by_the_profile_of_its_
             await executor.kick(A, run_id)
             await executor.idle()
             assert await answers(pool, run_id) == [f"Mock answer to: {text}"]
-            assert asked == ["economy", profile]  # the sorting call, then the answer
+            assert asked == [ROUTED.triage_profile, profile]  # the sorting call, then the answer
             log = await fetch(pool, "SELECT type, payload FROM agent.run_event WHERE run_id = %s", run_id)
             (sorted_as,) = [e["payload"] for e in log if e["type"] == "task.classified"]
             assert sorted_as == {"category": category, "profile": profile, "summarised": 0}
@@ -507,5 +507,104 @@ def test_a_tool_of_the_local_mcp_server_is_called_like_any_other(stack: Any) -> 
         await executor.idle()
         assert "Not done: invalid arguments" in (await answers(pool, bad))[0]
         assert "tool.denied" in await events(pool, bad)
+
+    stack(work)
+
+
+def test_a_secret_of_an_earlier_turn_is_masked_before_any_model_reads_it(stack: Any) -> None:
+    """G06-27: the first turn's secret is in the conversation as it was written, and the second turn loads
+    it from there."""
+
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        told: list[str] = []
+
+        class Spy(Router):
+            async def stream(self, profile: str, messages: Any, *args: Any, **kwargs: Any) -> Any:
+                told.extend(str(m.content) for m in messages)
+                return await super().stream(profile, messages, *args, **kwargs)
+
+        router = Spy({name: [("mock", MockChatModel())] for name in ROUTED.profiles})
+        executor = Runs(pool, "live", agent(router=router))
+        first = await ask(pool, "my password: hunter2 and card 4111 1111 1111 1111")
+        await executor.kick(A, first)
+        await executor.idle()
+        conversation = (await fetch(pool, "SELECT conversation_id AS c FROM agent.run WHERE id = %s", first))[
+            0
+        ]["c"]
+        async with tenant_transaction(pool, A) as conn:
+            second = await runs.start(conn, WHO, conversation, "what did I just tell you?", 100)
+        assert second is not None
+        told.clear()
+        await executor.kick(A, second)
+        await executor.idle()
+
+        assert await answers(pool, second) == ["Mock answer to: what did I just tell you?"]
+        given = "\n".join(told)
+        assert "my [removed] and card [removed]" in given  # the earlier turn was given, masked
+        assert "hunter2" not in given and "4111" not in given
+        # what the person wrote is kept as they wrote it: the mask is on the way to the model
+        kept = await fetch(
+            pool, "SELECT content FROM agent.message WHERE run_id = %s AND role = 'USER'", first
+        )
+        assert "hunter2" in kept[0]["content"]
+
+    stack(work)
+
+
+def test_a_run_that_executes_for_longer_than_its_limit_fails_with_the_reason(stack: Any) -> None:
+    """G01-07: the mock model answers "slowly" at two words a second, eight words here."""
+
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        from agent_platform.runtime.graph import TIME_LIMIT
+
+        brief = SPEC.model_copy(update={"limits": SPEC.limits.model_copy(update={"max_run_seconds": 1})})
+        executor = Runs(pool, "live", agent(spec=brief))
+        run_id = await ask(pool, "please answer this slowly now")
+        started = asyncio.get_running_loop().time()
+        await executor.kick(A, run_id)
+        await executor.idle()
+        assert asyncio.get_running_loop().time() - started < 3
+        row = await fetch(pool, "SELECT status, reason, owner_instance FROM agent.run WHERE id = %s", run_id)
+        assert row == [{"status": "FAILED", "reason": TIME_LIMIT, "owner_instance": None}]
+        assert (await events(pool, run_id))[-1] == "run.failed"
+        assert await answers(pool, run_id) == []
+
+    stack(work)
+
+
+def test_an_approval_of_a_tool_that_reads_is_used_once_and_a_repeated_call_id_does_not_run(
+    stack: Any,
+) -> None:
+    """G06-23: the model repeats the id of a call a person approved."""
+
+    class Repeats(MockChatModel):
+        def _answer(self, messages: list[Any], tools: list[dict[str, Any]]) -> Any:
+            from langchain_core.messages import AIMessage
+
+            usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+            if sum(isinstance(m, AIMessage) for m in messages) >= 2:
+                return AIMessage(content="That is all.", usage_metadata=usage)
+            call = {"name": "clock_now", "args": {}, "id": "the-same", "type": "tool_call"}
+            return AIMessage(content="", tool_calls=[call], usage_metadata=usage)
+
+    async def work(pool: Pool, _saved: Pool, agent: Callable[..., Agent]) -> None:
+        tools, ran = counting("STAFF_APPROVAL")
+        router = Router({name: [("mock", Repeats())] for name in ROUTED.profiles})
+        executor = Runs(pool, "live", agent(tools, router=router))
+        run_id = await ask(pool, "what time is it?")
+        await executor.kick(A, run_id)
+        await executor.idle()
+        ((approval_id, _),) = (await approvals(pool, run_id)).values()
+        assert await decide(pool, approval_id)
+        await settle(executor, 1)
+
+        assert await status(pool, run_id) == "COMPLETED"
+        assert ran == [1]  # the approved call, once: the repeat found the approval used
+        assert await answers(pool, run_id) == ["That is all."]
+        assert len(await approvals(pool, run_id)) == 1  # and nobody was asked a second time
+        used = await fetch(
+            pool, "SELECT consumed_at IS NOT NULL AS used FROM agent.approval WHERE run_id = %s", run_id
+        )
+        assert used == [{"used": True}]
 
     stack(work)
