@@ -2275,10 +2275,10 @@ def five_users() -> None:
     if differ := unbuilt_files():
         sys.exit(f"the running service was not built from these files, run `up` first: {', '.join(differ)}")
 
-    tokens = {
-        name: sh("node", str(INFRA / "tests/chat-setup.mjs"), "token", name, quiet=True)
-        for name, *_ in people
-    }
+    def fresh(name: str) -> str:
+        return sh("node", str(INFRA / "tests/chat-setup.mjs"), "token", name, quiet=True)
+
+    tokens = {name: fresh(name) for name, *_ in people}
     inside = ("docker", "compose", "exec", "-T", "agent-api", "python", "-c")
     corpus = [*(ROOT / "evals/knowledge/corpus").glob("*.md"), *(ROOT / "evals/golden-corpus").glob("*.md")]
     canary = {
@@ -2289,7 +2289,7 @@ def five_users() -> None:
 
     def talk(name: str, tenant: str, cases: list[Case]) -> list[dict[str, Any]]:
         given = {
-            "token": tokens[name],
+            "token": fresh(name),  # ingestion at a few calls a minute outlives the first token
             "tenant": tenant,
             "cases": [{"id": c.id, "turns": c.turns, "decide": c.decide} for c in cases],
             "pace": pace,
@@ -2380,7 +2380,7 @@ def five_users() -> None:
                     quiet=True,
                     stdin=json.dumps(
                         {
-                            "token": tokens["agent05"],
+                            "token": fresh("agent05"),
                             "mine": FIVE_B,
                             "other": FIVE_A,
                             "conversation": talked[0][0]["conversation"],
