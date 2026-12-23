@@ -1,2 +1,5 @@
 # Scripts run inside Linux containers: a Windows checkout must not give them CRLF (RAGFlow would not start)
 *.sh text eol=lf
+# Replayed into PostgreSQL and compared against the real schema: a CR inside a
+# dollar-quoted function body would make the copy differ from what it documents
+*.sql text eol=lf
