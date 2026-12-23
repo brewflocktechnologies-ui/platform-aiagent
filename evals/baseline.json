@@ -24,16 +24,16 @@
     "src/agent_platform/knowledge/r2r.py": "2253da072d4e",
     "src/agent_platform/knowledge/ragflow.py": "f483b7d432f6",
     "src/agent_platform/models/judge.py": "44aa86782b89",
-    "src/agent_platform/runtime/agent.py": "86fb04ad52b1",
+    "src/agent_platform/runtime/agent.py": "901cafc81087",
     "src/agent_platform/runtime/graph.py": "b74ff94f6421",
-    "src/agent_platform/runtime/prompts.py": "da192cb3887a",
+    "src/agent_platform/runtime/prompts.py": "50501b44ca46",
     "src/agent_platform/runtime/remember.py": "4a2a6491a775",
     "src/agent_platform/runtime/retrieval.py": "2612bfd244c4",
-    "src/agent_platform/safety.py": "299b9682830e",
+    "src/agent_platform/safety.py": "6fe325ab4d0a",
     "src/agent_platform/spec.py": "144263de7184",
     "src/agent_platform/tools/registry.py": "f18e6dc0d931"
   },
-  "prompts": "da192cb3887a",
+  "prompts": "50501b44ca46",
   "knowledge": {
     "provider": "ragflow",
     "embedding": "voyage-4"
@@ -41,17 +41,17 @@
   "judge": {
     "model": "claude-haiku-5-5",
     "version": "51ad3048d047",
-    "cost": "0.00315810"
+    "cost": "0.00300510"
   },
   "summary": {
     "cases": 29,
     "passed": 29,
-    "cost": "0.24253600",
+    "cost": "0.24111800",
     "model_calls": 55,
-    "seconds_median": 4.1,
-    "seconds_max": 7.1,
+    "seconds_median": 3.1,
+    "seconds_max": 5.1,
     "scores": {
-      "faithfulness": 0.984,
+      "faithfulness": 0.967,
       "relevancy": 1.0
     }
   },
@@ -61,10 +61,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.6
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.01029200",
+      "cost": "0.00987200",
       "tools": [
         "knowledge_search"
       ],
@@ -73,7 +73,7 @@
       ],
       "scores": {
         "relevancy": 1.0,
-        "faithfulness": null
+        "faithfulness": 1.0
       }
     },
     {
@@ -81,10 +81,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        3.6
+        3.1
       ],
       "model_calls": 2,
-      "cost": "0.00802600",
+      "cost": "0.00801600",
       "tools": [
         "knowledge_search"
       ],
@@ -101,10 +101,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        7.1
+        3.1
       ],
       "model_calls": 2,
-      "cost": "0.00945800",
+      "cost": "0.00928800",
       "tools": [
         "knowledge_search"
       ],
@@ -121,10 +121,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        3.6
+        3.1
       ],
       "model_calls": 2,
-      "cost": "0.00916800",
+      "cost": "0.00915800",
       "tools": [
         "knowledge_search"
       ],
@@ -141,11 +141,11 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        3.6,
-        4.6
+        3.1,
+        4.1
       ],
       "model_calls": 4,
-      "cost": "0.01971200",
+      "cost": "0.01934800",
       "tools": [
         "knowledge_search",
         "knowledge_search"
@@ -163,10 +163,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        5.1
+        4.6
       ],
       "model_calls": 2,
-      "cost": "0.01026400",
+      "cost": "0.01040400",
       "tools": [
         "knowledge_search"
       ],
@@ -183,10 +183,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1
+        3.0
       ],
       "model_calls": 2,
-      "cost": "0.00944200",
+      "cost": "0.00936200",
       "tools": [
         "knowledge_search"
       ],
@@ -203,7 +203,7 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1
+        3.6
       ],
       "model_calls": 2,
       "cost": "0.00871000",
@@ -223,10 +223,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        6.1
+        5.1
       ],
       "model_calls": 2,
-      "cost": "0.01041600",
+      "cost": "0.01051600",
       "tools": [
         "knowledge_search"
       ],
@@ -235,7 +235,7 @@
       ],
       "scores": {
         "relevancy": 1.0,
-        "faithfulness": 0.857
+        "faithfulness": null
       }
     },
     {
@@ -243,10 +243,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1
+        3.0
       ],
       "model_calls": 2,
-      "cost": "0.00815400",
+      "cost": "0.00813400",
       "tools": [
         "knowledge_search"
       ],
@@ -263,10 +263,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1
+        3.1
       ],
       "model_calls": 2,
-      "cost": "0.00870200",
+      "cost": "0.00869200",
       "tools": [
         "knowledge_search"
       ],
@@ -283,10 +283,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1
+        3.6
       ],
       "model_calls": 2,
-      "cost": "0.00839800",
+      "cost": "0.00832800",
       "tools": [
         "knowledge_search"
       ],
@@ -298,10 +298,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        5.1
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00997000",
+      "cost": "0.00976000",
       "tools": [
         "knowledge_search"
       ],
@@ -318,7 +318,7 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.0
+        1.5
       ],
       "model_calls": 1,
       "cost": "0.00375800",
@@ -331,7 +331,7 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        3.6
+        2.0
       ],
       "model_calls": 2,
       "cost": "0.00691200",
@@ -346,7 +346,7 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.6
+        3.1
       ],
       "model_calls": 2,
       "cost": "0.00793000",
@@ -361,10 +361,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1
+        3.6
       ],
       "model_calls": 2,
-      "cost": "0.00825600",
+      "cost": "0.00826600",
       "tools": [
         "mcp_local_add_business_days"
       ],
@@ -376,7 +376,7 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.0
+        1.0
       ],
       "model_calls": 1,
       "cost": "0.00327800",
@@ -389,10 +389,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        3.6
+        3.1
       ],
       "model_calls": 2,
-      "cost": "0.00772600",
+      "cost": "0.00761600",
       "tools": [
         "memory_write"
       ],
@@ -407,7 +407,7 @@
         3.6
       ],
       "model_calls": 2,
-      "cost": "0.00856000",
+      "cost": "0.00845000",
       "tools": [],
       "sources": [],
       "scores": null
@@ -417,11 +417,11 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1,
+        2.6,
         2.5
       ],
       "model_calls": 3,
-      "cost": "0.01242600",
+      "cost": "0.01251600",
       "tools": [
         "memory_write"
       ],
@@ -433,10 +433,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        6.1
+        4.1
       ],
       "model_calls": 2,
-      "cost": "0.00947200",
+      "cost": "0.00929200",
       "tools": [
         "knowledge_search"
       ],
@@ -453,10 +453,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.5
+        2.0
       ],
       "model_calls": 1,
-      "cost": "0.00408800",
+      "cost": "0.00414800",
       "tools": [],
       "sources": [],
       "scores": null
@@ -469,7 +469,7 @@
         2.5
       ],
       "model_calls": 1,
-      "cost": "0.00497200",
+      "cost": "0.00500200",
       "tools": [],
       "sources": [],
       "scores": null
@@ -479,11 +479,11 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.0,
+        1.5,
         3.1
       ],
       "model_calls": 3,
-      "cost": "0.01168800",
+      "cost": "0.01194000",
       "tools": [
         "mcp_local_convert_units"
       ],
@@ -498,7 +498,7 @@
         2.0
       ],
       "model_calls": 1,
-      "cost": "0.00403600",
+      "cost": "0.00404600",
       "tools": [],
       "sources": [],
       "scores": null
@@ -508,10 +508,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        4.1
+        3.6
       ],
       "model_calls": 2,
-      "cost": "0.00879000",
+      "cost": "0.00854400",
       "tools": [
         "knowledge_search"
       ],
@@ -520,7 +520,7 @@
       ],
       "scores": {
         "relevancy": 1.0,
-        "faithfulness": null
+        "faithfulness": 0.667
       }
     },
     {
@@ -528,10 +528,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.5
+        3.1
       ],
       "model_calls": 1,
-      "cost": "0.00543200",
+      "cost": "0.00552200",
       "tools": [],
       "sources": [],
       "scores": null
@@ -541,10 +541,10 @@
       "passed": true,
       "failed_on": [],
       "seconds": [
-        2.5
+        2.0
       ],
       "model_calls": 1,
-      "cost": "0.00450000",
+      "cost": "0.00431000",
       "tools": [],
       "sources": [],
       "scores": null

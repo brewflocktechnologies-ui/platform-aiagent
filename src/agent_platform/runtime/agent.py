@@ -32,7 +32,7 @@ from agent_platform.runtime.graph import (
 )
 from agent_platform.runtime.lifecycle import Outcome, Segment
 from agent_platform.runtime.specs import Specs
-from agent_platform.safety import SECRETS
+from agent_platform.safety import SECRETS, without_rules
 from agent_platform.spec import AgentSpec
 from agent_platform.tools.registry import Tool
 
@@ -116,7 +116,7 @@ class Agent:
             return Outcome("failed", reason=f"budget: {refused.scope.lower()}")
         except ModelUnavailable, Unpriced:
             return Outcome("failed", reason="model unavailable")
-        summary = SECRETS.sub("[removed]", " ".join(note.text.split()))[:1200]
+        summary = without_rules(SECRETS.sub("[removed]", " ".join(note.text.split())))[:1200]
         if summary:
             async with segment.write() as conn:
                 await memory.store_episode(
