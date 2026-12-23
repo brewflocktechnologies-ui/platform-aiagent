@@ -2,6 +2,8 @@
 
 What `platform-aiagent` is today, measured against the certification catalogue. Date: 2026-12-22 (UTC). Revision `b2c911b05faf` of `dev` plus the uncommitted work of PRODUCTOPS-53 (the certification engine itself; no file of the agent's runtime was changed).
 
+> **Later runs.** This document describes the run of 2026-12-22 on Gemini. On 2026-12-23 the agent moved to Claude with Voyage embeddings and ten findings were fixed; the recorded result is platform FAIL level 0 (152 PASS, 57 FAIL, 70 NOT_TESTED of 282) and support FAIL level 1 (10, 3, 5 of 18). See `docs/testing/TEST_REPORT.md`, "Local fixes and the runs on Claude", and `certification/status/`.
+
 Finding labels used in this folder: **VERIFIED IN CODE**, **VERIFIED AT RUNTIME**, **VERIFIED BY TEST**, **CONFIGURED BUT NOT VERIFIED**, **MISSING**, **UNKNOWN / NOT ACCESSIBLE**.
 
 ## How this was assessed

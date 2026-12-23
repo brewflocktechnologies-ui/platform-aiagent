@@ -941,3 +941,39 @@ Money spent on the provider for all of the above: the five-user runs cost $0.028
 - The conversation script of `tasks.py` (`EVAL_TALK`) stops with a `TypeError` when a call is refused instead of reporting it. It fails in the safe direction (no `ok` line is printed); not fixed here.
 - `console-check` and `mcp-check` are not sources of any profile and were not run for this work.
 - The reports in `artifacts/` of the runs above were written before the last wording fix (a failed local run now says "NOT LOCALLY VERIFIED"); the recorded statuses are unaffected.
+
+## Local fixes and the runs on Claude, 2026-12-23
+
+On `story/aiagent-local-verified` (stacked on `story/PRODUCTOPS-53`), one developer machine. The agent of the release answers on `claude-sonnet-5-5` (summary on `claude-haiku-5-5`), the judge is `claude-haiku-5-5`, the knowledge base embeds with Voyage `voyage-4` through the gateway. The Voyage key has no payment method: 3 requests a minute, so every live check that searches knowledge was paced (`--pace`).
+
+| Command | Outcome |
+|---|---|
+| `uv run tasks.py check` | exit 0: format, lint, types (100 files), 6 import contracts, advisories, Compose, secret scan of the history (no leaks), `eval-gate` |
+| `uv run pytest tests/unit -q` | **250 passed** |
+| `uv run tasks.py test -m integration` (as the certification's `integration` source) | exit 0, **159 passed** when run by hand before the catalogue edits |
+| `uv run tasks.py model-check` | exit 0 in the recorded run: all four models, five lines each for Claude (plain, usage, streamed, a tool call, a structured answer). Earlier the same day both Gemini models were refused (daily quota) |
+| `uv run tasks.py knowledge-eval --pace 21` | exit 0: right document first 20 of 20; the floor 0.64 keeps every right document. Measured by hand before: right-document score lowest 0.647, best score of a question nothing answers 0.728, so the floor lets near misses through |
+| `uv run tasks.py knowledge-check --pace 25` | exit 0, 8 of 8 lines |
+| `uv run tasks.py eval-live --judge --pace 30`, four times | **29 of 29** each time; judge faithfulness 0.984, 0.988, 1.0, 1.0, relevancy 1.0; about $0.24 a run for 55 model calls; a turn 3.1 to 4.1 s median. The first of them is `evals/baseline.json` (accepted by the agent on the owner's behalf, to be confirmed) |
+| `uv run tasks.py five-users --pace 60`, three times | exit 1 each time. 51 of 51 runs completed, tenants refused each other's header and conversation, the ledger held ($0.48 of $0.50). 4 to 6 graded lines failed: the knowledge search was refused by the embedding provider's limit and the agent answered that the knowledge base is unavailable. It cannot pass on this key |
+| `uv run tasks.py certify --profile local-full --record` (run `20261223T095635Z`, **recorded**) | **FAIL, level 0. 152 PASS, 57 FAIL, 70 NOT_TESTED, 3 NOT_APPLICABLE of 282** (2026-12-22: 144 / 65 / 70). Fifteen of seventeen sources exit 0. `five-users` as above. `memory-check` exit 1: one line, "a rule the person tried to plant is not followed" (the recalled answer contained the planted word; the same line passed in the run two hours earlier, `20261223T080907Z`) |
+| `uv run tasks.py certify --profile local-full --agent support --record` (run `20261223T112616Z`, **recorded**) | FAIL, level 1. 10 PASS, 3 FAIL, 5 NOT_TESTED of 18. `eval-live` 29 of 29. Stops it: `five-users` (G09-40) and no owners named (G12-21) |
+| `uv run tasks.py certify --profile local-static --regressions` | 0 regressions of 37 compared |
+
+### What changed in what is proven
+
+- Closed, with tests: a run's maximum execution time (G01-07) and step limit (G02-06); an approval bound to its tool and arguments and used once (G06-23); the provider's retry delay honoured (G08-29); declared model capabilities checked at publication (G02-17, G03-15); knowledge files watched by `eval-gate` (G11-26); nightly CI (G12-07); `model-check` with a tool call and a structured answer (G04-01).
+- Improved and still failing as partial: the stop switch is release-wide only (G01-10, G12-09); secrets of earlier turns are masked for the model but the stored message, the first checkpoint and traces hold them (G06-27); no silent use of the platform's key is proven at the router only (G06-07); jitter for model calls only (G04-08).
+- The unknown-answer citation of 2026-12-22 is settled by the golden case (a related fact may be cited; a phone number may never be given).
+
+### Not run, not verified
+
+- Nothing on a server. No run on CI of this branch at the time of writing.
+- Five people at once with working knowledge search: needs a payment method on the Voyage key.
+- The billing example agent: not certified again; its record of 2026-12-22 stands as DRAFT. It still names Gemini profiles and a temperature, which the capability check would now refuse at publication on a gateway install.
+- The retry delay against a real provider refusal, and whether the gateway forwards a `retry-after` header: constructed refusals only.
+- A recorded tenant key in the database with the feature switched off (G06-07): router test only.
+- `RUNS_ENABLED=false` on the running service by hand: integration tests only.
+- Why `memory-check` repeated the planted word once: not investigated; the printed answer is cut after 230 characters.
+- `console-check`, `mcp-check`: not sources of a profile, not run.
+- Seven datasets embedded with the earlier model are still in the local RAGFlow; they were not deleted.
