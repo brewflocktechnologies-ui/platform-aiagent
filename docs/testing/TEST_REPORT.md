@@ -993,3 +993,21 @@ Cause of the `memory-check` failure: the note written when a conversation closes
 | `uv run tasks.py certify --profile local-full --record` | **stopped by the owner before it finished; nothing recorded.** Of the sources that ran: `memory-check` exit 0; unit, check, eval-gate, integration, smoke, knowledge-eval, knowledge-check, eval-live, approval-check, trace-check, e2e exit 0; `model-check` exit 1, cause not read; failover, five-users and load not reached |
 
 Not run: the support agent's certification. The records of runs `20261223T095635Z` and `20261223T112616Z` were made at commit 734e65b and are expired by this fix (it changes fingerprinted files); both runs are to be recorded again.
+
+## Agents dashboard (`aidashboard/`), 2026-12-23
+
+| Command | Outcome |
+|---|---|
+| `uv run tasks.py dashboard-check` | **46 of 46**, about 15 s, on the real model: every route the dashboard uses, through the gateway and the BFF, for two people in two workspaces |
+| `uv run pytest tests/unit -q` | 256 passed |
+| `uv run pytest tests/integration -q` | 159 passed in 176 s, with the service stopped |
+| `uv run tasks.py check` | exit 0; the first try failed on a timeout of pypi.org |
+
+In a browser, against a stand-in for the BFF with invented data (this repository's own definition schema and
+validator behind it): make, check, publish, go back to a version, unsaved changes, streaming, approval, stop, a
+failed answer, reload, every page of an administrator and of a member, two quick changes of workspace while one was
+slow, light and dark, 390 px wide. Found there and fixed: a script that did not parse (now a test), a draft called
+ready while something stopped it, a draft equal to the latest version offered for publishing.
+
+Not verified: the pages in a browser signed in to the real BFF (nobody typed the password); own provider keys on a
+real gateway (off on this installation, only the refusal was seen); knowledge sources with documents; a screen reader.

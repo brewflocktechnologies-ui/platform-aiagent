@@ -1597,6 +1597,278 @@ def console_check() -> None:
     sys.exit(0 if all(results.values()) else 1)
 
 
+DASHBOARD_TENANTS = {
+    "a": "00000000-0000-4000-8000-da5bda5bda50",
+    "b": "00000000-0000-4000-8000-da5bda5bda51",
+}
+
+
+class Browser:
+    """One signed-in person as the dashboard's page is: the BFF's session cookie, the CSRF header, and the
+    workspace named in every call. Never a token."""
+
+    def __init__(self, name: str) -> None:
+        import http.cookiejar
+
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.call("GET", "/session")
+        given = {
+            "username": f"{name}@example.test",
+            "password": env_file(INFRA / ".env").get("KEYCLOAK_TEST_USER_PASSWORD", ""),
+        }
+        status, answer = self.call("POST", "/login", given)
+        if status != 200:
+            sys.exit(f"FAIL  {name} could not sign in: {status} {(answer or {}).get('code')}")
+
+    def call(self, method: str, path: str, body: Any = None, tenant: str | None = None) -> tuple[int, Any]:
+        # By address: Windows tries IPv6 first for *.localhost and loses two seconds on every request
+        headers = {"Content-Type": "application/json", "Origin": HOST, "Host": HOST.split("//")[1]}
+        if token := next((c.value for c in self.jar if c.name == "XSRF-TOKEN"), None):
+            headers["X-XSRF-TOKEN"] = urllib.parse.unquote(token)
+        if tenant:
+            headers["X-Tenant-ID"] = tenant
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request("http://127.0.0.1/bff" + path, data, headers, method=method)
+        try:
+            with self.opener.open(request, timeout=30) as answer:
+                return answer.status, json.loads(answer.read() or b"null")
+        except urllib.error.HTTPError as refused:
+            return refused.code, json.loads(refused.read() or b"null")
+
+    def at(self, tenant: str) -> Callable[..., tuple[int, Any]]:
+        return lambda method, path, body=None: self.call(method, "/agent" + path, body, tenant)
+
+
+def dashboard_check() -> None:
+    """Live, about a minute and less than a cent: every route the dashboard uses, on its own path (the
+    gateway, the BFF, a session cookie), for two people in two workspaces made for this and removed after."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    a, b = DASHBOARD_TENANTS["a"], DASHBOARD_TENANTS["b"]
+    tokens = [
+        sh("node", str(INFRA / "tests/chat-setup.mjs"), "token", n, quiet=True) for n in ("admin", "agent01")
+    ]
+    results: dict[str, Any] = {}
+
+    def settled(call: Callable[..., tuple[int, Any]], run: str, *states: str) -> dict[str, Any]:
+        for _ in range(180):
+            found: dict[str, Any] = call("GET", f"/admin/runs/{run}")[1]
+            if found.get("status") in states:
+                return found
+            time.sleep(0.5)
+        return found
+
+    def provision(call: Callable[..., tuple[int, Any]], base: dict[str, Any]) -> None:
+        """From nothing to a live version, back to an earlier one, and away."""
+        at = "/admin/agents/helper"
+        made = call("POST", "/admin/agents", {"slug": "helper", "name": "Helper"})
+        results["an agent is made from nothing, with no draft"] = made[0] == 201 and made[1]["draft"] is None
+        results["and publishing it is refused"] = (
+            call("POST", f"{at}/publish", {})[1].get("code") == "NOTHING_TO_PUBLISH"
+        )
+        results["a short name is taken once"] = (
+            call("POST", "/admin/agents", {"slug": "helper", "name": "Again"})[1].get("code") == "SLUG_TAKEN"
+        )
+        wrong = base | {"tools": ["no_such_tool"], "limits": base["limits"] | {"max_model_calls": 999}}
+        problems = {
+            p["field"] for p in call("POST", "/admin/agents/validate", {"definition": wrong})[1]["problems"]
+        }
+        results["what is wrong with a draft is named field by field"] = problems >= {
+            "tools.0",
+            "limits.max_model_calls",
+        }
+        kept = call("PATCH", at, {"definition": wrong})
+        refused = call("POST", f"{at}/publish", {})
+        results["such a draft is kept and not published"] = (
+            kept[0],
+            refused[0],
+            bool(refused[1].get("errors")),
+        ) == (200, 422, True)
+        saved = call("PATCH", at, {"definition": base, "unchanged_since": kept[1]["draft_updated_at"]})
+        late = call("PATCH", at, {"definition": wrong, "unchanged_since": kept[1]["draft_updated_at"]})
+        results["a draft somebody else saved is not overwritten"] = (saved[0], late[1].get("code")) == (
+            200,
+            "DRAFT_CHANGED",
+        )
+        first = call("POST", f"{at}/publish", {"changelog": "First"})
+        results["a draft is published"] = (first[0], first[1]["version"]) == (201, 1)
+        call("PATCH", at, {"definition": base | {"instructions": "Answer in one word."}})
+        second = call("POST", f"{at}/publish", {"changelog": "Shorter"})
+        results["and the next one after it"] = second[1]["version"] == 2
+        call("PUT", f"{at}/aliases/production", {"version": 1})
+        now = call("GET", at)[1]
+        results["an earlier version is made live, and the draft stays"] = (
+            now["production_version"] == 1 and now["draft"]["instructions"] == "Answer in one word."
+        )
+        call("PUT", f"{at}/aliases/before-holidays", {"version": 2})
+        results["a version is given a name"] = call("GET", at)[1]["aliases"].get("before-holidays") == 2
+        results["a version that is not there cannot be live"] = (
+            call("PUT", f"{at}/aliases/production", {"version": 9})[0] == 404
+        )
+        results["versions are listed, newest first, and read"] = [
+            v["version"] for v in call("GET", f"{at}/versions")[1]
+        ] == [2, 1] and call("GET", f"{at}/versions/1")[1]["definition"]["instructions"] == base[
+            "instructions"
+        ]
+        renamed = call("PATCH", at, {"name": "Renamed", "description": "For the check"})
+        results["it is renamed without touching the draft"] = (
+            renamed[1]["name"] == "Renamed" and renamed[1]["draft"] == now["draft"]
+        )
+        listed = [x["slug"] for x in call("GET", "/agents")[1]]
+        call("POST", f"{at}/archive", {})
+        results["an archived agent is offered no more"] = "helper" in listed and "helper" not in [
+            x["slug"] for x in call("GET", "/agents")[1]
+        ]
+        results["the platform's own agent cannot be changed"] = (
+            call("PATCH", "/admin/agents/support", {"name": "Mine"})[1].get("code") == "BUILTIN_AGENT"
+        )
+
+    def use(call: Callable[..., tuple[int, Any]]) -> None:
+        """A copy of the platform's agent, published, talked to, asked to remember, and looked at."""
+        copy = call("POST", "/admin/agents/support/clone", {"slug": "copy", "name": "Copy"})
+        results["the platform's agent is copied"] = copy[0] == 201 and bool(copy[1]["draft"])
+        call("POST", "/admin/agents/copy/publish", {})
+        talk = call("POST", "/conversations", {"title": "Check", "agent": "copy"})[1]["id"]
+
+        def say(text: str) -> str:
+            return str(call("POST", f"/conversations/{talk}/messages", {"text": text})[1]["run_id"])
+
+        run = settled(call, say("What time is it right now? One short sentence."), "COMPLETED", "FAILED")
+        results["the published agent answers"] = run["status"] == "COMPLETED"
+        results["and the run says which agent, which version and what it cost"] = (
+            (run["agent"], run["agent_version"]) == ("copy", 1)
+            and bool(run["attempts"])
+            and bool(run["steps"])
+        )
+        for decision, status in (("reject", "REJECTED"), ("approve", "APPROVED")):
+            asked = say("Please remember that my plan is Team.")
+            settled(call, asked, "WAITING_APPROVAL", "COMPLETED", "FAILED")
+            waiting = call("GET", "/approvals")[1]
+            results[f"a write waits, to {decision}"] = bool(waiting) and waiting[0]["tool"] == "memory_write"
+            if waiting:
+                call("POST", f"/approvals/{waiting[0]['id']}/decision", {"decision": decision})
+                again = call("POST", f"/approvals/{waiting[0]['id']}/decision", {"decision": decision})
+                results[f"and is decided once ({decision})"] = again[0] in (404, 409)
+            settled(call, asked, "COMPLETED", "FAILED")
+            results[f"the history says {status.lower()}"] = status in [
+                x["status"] for x in call("GET", "/admin/approvals")[1]
+            ]
+        facts = call("GET", "/memory")[1]["facts"]
+        results["only the approved write happened"] = len(facts) == 1
+        if facts:
+            results["a fact is forgotten"] = call("DELETE", f"/memory/facts/{facts[0]['id']}")[0] == 204
+        stopped = say("Write 400 words about the sea.")
+        call("POST", f"/runs/{stopped}/cancel")
+        results["an answer is stopped"] = (
+            settled(call, stopped, "CANCELLED", "COMPLETED")["status"] == "CANCELLED"
+        )
+        results["a conversation is ended"] = (
+            call("POST", f"/conversations/{talk}/close")[1]["status"] == "CLOSED"
+        )
+        report = call("GET", "/admin/costs?days=7")[1]
+        results["the costs hold what was spent"] = bool(report["by_day"]) and bool(report["by_person"])
+        results["runs are filtered by agent and state"] = {
+            (x["agent"], x["status"]) for x in call("GET", "/admin/runs?agent=copy&status=COMPLETED")[1]
+        } == {("copy", "COMPLETED")}
+
+    seed = (
+        "UPDATE platform.tenant_membership SET role_code = 'TENANT_ADMIN' "
+        "WHERE tenant_id = '{}' AND user_id = '{}'"
+    )
+    with (
+        member_tenant(tokens[0], tokens[1], tenant=a, key="dashboard-check-a"),
+        member_tenant(tokens[0], tenant=b, key="dashboard-check-b"),
+    ):
+        admin, member = Browser("admin"), Browser("agent01")
+        me = admin.call("GET", "/session")[1]["user"]["id"]
+        for tenant in (a, b):
+            sh(*PSQL, "-v", "ON_ERROR_STOP=1", stdin=seed.format(tenant, me), quiet=True)
+        in_a, in_b, member_a = admin.at(a), admin.at(b), member.at(a)
+        mine = {
+            t["tenantId"]: t["role"] for t in admin.call("GET", "/api/v1/me/tenants?size=100")[1]["items"]
+        }
+        results["a person sees their workspaces and their role in each"] = {a, b} <= set(mine)
+        results["and nobody else's"] = {a} == {
+            t["tenantId"] for t in member.call("GET", "/api/v1/me/tenants?size=100")[1]["items"]
+        } & {a, b}
+        shipped = in_a("GET", "/admin/agents/support/versions")[1][0]["version"]
+        base = in_a("GET", f"/admin/agents/support/versions/{shipped}")[1]["definition"]
+        # Each has a session of its own: a cookie jar is not for two threads
+        with ThreadPoolExecutor() as pool:
+            for part in [pool.submit(provision, in_a, base), pool.submit(use, Browser("admin").at(a))]:
+                part.result()
+
+        # What one workspace has is not there for the other, by any route that takes an id or a name
+        run = in_a("GET", "/admin/runs")[1][0]
+        results["another workspace sees none of it"] = [
+            in_b("GET", path)[0]
+            for path in ("/admin/agents/copy", "/admin/agents/copy/versions", f"/admin/runs/{run['id']}")
+        ] == [404] * 3 and [
+            in_b("GET", p)[1] for p in ("/admin/runs", "/admin/approvals", "/conversations")
+        ] == [[], [], []]
+        results["and changes none of it"] = [
+            in_b("PATCH", "/admin/agents/copy", {"name": "Stolen"})[0],
+            in_b("POST", "/admin/agents/copy/publish", {})[0],
+            in_b("PUT", "/admin/agents/copy/aliases/production", {"version": 1})[0],
+            in_b("POST", "/admin/agents/copy/archive", {})[0],
+            in_b("POST", "/conversations", {"agent": "copy"})[0],
+        ] == [404, 404, 404, 404, 422]
+        same_name = in_b("POST", "/admin/agents/support/clone", {"slug": "copy", "name": "Theirs"})
+        results["the same name is free in the other workspace"] = same_name[0] == 201
+
+        reads = (
+            "agents",
+            "catalogue",
+            "runs",
+            "costs",
+            "budgets",
+            "audit",
+            "approvals",
+            "model-credentials",
+            "knowledge-sources",
+        )
+        results["an administrator reads every page"] = all(
+            in_a("GET", f"/admin/{r}")[0] == 200 for r in reads
+        )
+        results["a member reads none of them"] = all(member_a("GET", f"/admin/{r}")[0] == 403 for r in reads)
+        results["a member may use the published agents"] = "copy" in [
+            x["slug"] for x in member_a("GET", "/agents")[1]
+        ]
+        results["a stranger to a workspace may not"] = member.at(b)("GET", "/agents")[0] == 403
+        limit = {"hard_limit": "3.50", "soft_limit": "2"}
+        results["a limit per person is set"] = in_a("PUT", "/admin/budgets/user", limit)[0] == 204 and in_a(
+            "GET", "/admin/budgets"
+        )[1]["user"]["hard_limit"].startswith("3.5")
+        results["and leaves the other workspace alone"] = (
+            in_b("GET", "/admin/budgets")[1]["user"]["own"] is False
+        )
+        results["the platform's administrator limits a workspace, a member cannot"] = (
+            in_a("PUT", f"/admin/tenants/{a}/budget", limit)[0],
+            member_a("PUT", f"/admin/tenants/{a}/budget", limit)[0],
+        ) == (204, 403)
+        keys = in_a("GET", "/admin/model-credentials")[1]
+        if not keys["enabled"]:
+            results["own keys are said to be off, and refused"] = (
+                in_a("PUT", "/admin/model-credentials/gemini", {"key": "not-a-real-key"})[1].get("code")
+                == "MODEL_CREDENTIALS_OFF"
+            )
+        actions = {e["action"] for e in in_a("GET", "/admin/audit?limit=500")[1]}
+        results["the audit names what was done"] = actions >= {
+            "agent.created",
+            "agent.published",
+            "agent.alias_moved",
+            "agent.archived",
+            "budget.changed",
+        }
+        people = admin.call("GET", "/api/v1/memberships?size=100", tenant=a)
+        results["the people of a workspace have names"] = people[0] == 200 and len(people[1]["items"]) == 2
+        results["memory is erased for a person"] = in_a("DELETE", f"/admin/users/{me}/memory")[0] == 204
+    for name, ok in results.items():
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+    sys.exit(0 if all(results.values()) else 1)
+
+
 E2E_ONE = """
 import json, sys, time, urllib.request as u, urllib.error
 given = json.load(sys.stdin)
@@ -2732,6 +3004,7 @@ if __name__ == "__main__":
             load,
             e2e,
             console_check,
+            dashboard_check,
             mcp_check,
             openapi,
             five_users,

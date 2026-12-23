@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     auth_audience: str
 
     ui_dir: str = "ui"
+    dashboard_dir: str = "aidashboard"
 
     # The agent this release ships with. It answers every conversation that names no agent of the tenant's
     agent_spec: str = "agents/support.yaml"

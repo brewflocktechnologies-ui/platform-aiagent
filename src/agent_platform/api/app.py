@@ -10,6 +10,7 @@ from typing import cast
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent_platform import mcp_adapter
@@ -41,6 +42,8 @@ _HEADERS = {
     ),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    # Ask before using a copy: the pages carry no version in their names, and an old one outlived a release
+    "Cache-Control": "no-cache",
 }
 
 
@@ -185,7 +188,10 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
     errors.install(app)
     app.include_router(routes.health)
     app.include_router(routes.api)
-    # The console: static files only. Last, so it never shadows a route above
+    # The dashboard and the console: static files only. Last, so they never shadow a route above
+    if Path(settings.dashboard_dir).is_dir():
+        app.add_route("/dashboard", lambda _: RedirectResponse("dashboard/"))
+        app.mount("/dashboard", StaticFiles(directory=settings.dashboard_dir, html=True), name="dashboard")
     if Path(settings.ui_dir).is_dir():
         app.mount("/", StaticFiles(directory=settings.ui_dir, html=True), name="console")
     return app
