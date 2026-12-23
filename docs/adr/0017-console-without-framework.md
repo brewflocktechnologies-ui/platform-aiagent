@@ -26,3 +26,10 @@ The brief asks for a browser console without a framework unless justified. The p
 ## Consequences
 
 Hand-written DOM code for about a dozen views. If the views multiply, the entry condition for a framework is met and the API does not change.
+
+## Amendment, 2026-12-23
+
+The administration area became its own page, `aidashboard/` at `/dashboard/`, by the owner's decision again without
+a framework: a multi-tenant dashboard over the agent registry (ADR-0020). `ui/` stays the small console. Answers are
+read with `fetch`, not `EventSource`, which cannot send `X-Tenant-ID`; neither page uses the two vendored libraries,
+so answers are shown as plain text.

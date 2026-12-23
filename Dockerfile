@@ -15,6 +15,7 @@ RUN pip uninstall -y pip && rm -rf /usr/local/lib/python3.14/ensurepip \
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY ui ./ui
+COPY aidashboard ./aidashboard
 COPY agents ./agents
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 LANGGRAPH_STRICT_MSGPACK=true
 USER 10001
