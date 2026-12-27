@@ -1,6 +1,6 @@
 # ADR-0014: Keycloak tokens verified by the API; console behind the BFF
 
-Status: Accepted. Revised in Phase 1 (2026-12-19): the tenant and the permissions come from the platform's own records, not from token claims
+Status: Accepted. Revised in Phase 1 (2026-12-19): the tenant and the permissions come from the platform's own records, not from token claims. Since 2026-12-27 `platform-admin-bff` (Go) stands where this text says `platform-bff` (PRODUCTOPS-57); the decision is unchanged
 
 ## Context
 

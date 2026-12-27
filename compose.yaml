@@ -85,7 +85,7 @@ services:
       - traefik.enable=true
       - traefik.docker.network=platform-local
       # The console and health only. /api is not routed from outside: browsers reach it through the BFF
-      # (/bff on this host, owned by platform-bff), other services over the internal network (ADR-0014).
+      # (/bff on this host, owned by platform-admin-bff), other services over the internal network (ADR-0014).
       - traefik.http.routers.platform-aiagent.rule=Host(`${AGENT_HOST:-agent.platform.localhost}`) && !PathPrefix(`/api`)
       - traefik.http.routers.platform-aiagent.entrypoints=web
       - traefik.http.services.platform-aiagent.loadbalancer.server.port=8000

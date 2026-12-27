@@ -10,7 +10,7 @@ Three repositories take part. **Start them in this order**, because each waits o
 | 1 | `INFRA\platform-infra` | PostgreSQL, Traefik (every host name), Keycloak (sign-in), Valkey (the BFF's sessions) |
 | 2 | `DB\platform-db` | The schema `agent` and the login `agent_app` — applied by the stack's own migration job |
 | 3 | `AI\platform-aiagent` | The agent itself, its model gateway, and the console |
-| 3b | `BE\platform-bff` | Only needed for the console's own path (`console-check`) and for signing in with a browser |
+| 3b | `BE\BFF\platform-admin-bff` | Only needed for the console's own path (`console-check`) and for signing in with a browser |
 
 Shell: **PowerShell** for everything except the two `bash scripts/...` lines, which need Git Bash or WSL.
 
@@ -42,8 +42,8 @@ Copy-Item .env.example .env
 Leave every other key commented out for a first run. Without `GEMINI_API_KEY` the service still starts
 and still answers, on a **mock model** — useful for the test suite, useless for judging answers.
 
-**`BE\platform-bff\.env`** needs `KEYCLOAK_CLIENT_SECRET` and `VALKEY_PASSWORD`; see that repository's
-`CLAUDE.md`. Skip this if you are not doing step 7.
+**`BE\BFF\platform-admin-bff\.env`** needs `KEYCLOAK_CLIENT_SECRET` and `VALKEY_PASSWORD`; see that repository's
+`docs/operations/LOCAL_DEVELOPMENT.md`. Skip this if you are not doing step 7.
 
 ---
 
@@ -207,8 +207,8 @@ ok    and a later turn uses what came before
 This is the closest thing to a person using the agent, without a person. Start the BFF first:
 
 ```powershell
-cd E:\AGENTICAI-SUPPORT-PLATFORM\BE\platform-bff
-docker compose up -d --build app
+cd E:\AGENTICAI-SUPPORT-PLATFORM\BE\BFF\platform-admin-bff
+docker compose up -d --build --wait
 ```
 
 ```powershell
