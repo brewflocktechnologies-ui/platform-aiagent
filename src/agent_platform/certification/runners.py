@@ -73,7 +73,7 @@ PREREQUISITES: dict[str, Callable[[Path], str]] = {
     "gateway": _container("platform-traefik"),
     "keycloak": _container("platform-keycloak"),
     "service": _healthy("platform-aiagent"),
-    "bff": _container("platform-bff"),
+    "bff": _container("platform-admin-bff"),
     "model": _all(_container("platform-aiagent-gateway"), _setting("MODEL_GATEWAY_URL", "GEMINI_API_KEY")),
     "rag": _all(_container("platform-aiagent-ragflow"), _setting("RAGFLOW_URL", "RAGFLOW_API_KEY")),
     "tracing": _all(_container("platform-aiagent-langfuse"), _setting("LANGFUSE_PUBLIC_KEY")),

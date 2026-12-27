@@ -4,7 +4,7 @@ Where the people of a workspace make, publish, try and watch their AI agents. Pl
 modules: no framework, no build step, nothing loaded from another address.
 
 Address: `http://agent.platform.localhost/dashboard/`, served by the agent service itself (`api/app.py`). It needs
-the platform stack with Keycloak and Valkey, `platform-core` and `platform-bff` (`aiagentlocalrun.md`, step 7).
+the platform stack with Keycloak and Valkey, `platform-core` and `platform-admin-bff` (`aiagentlocalrun.md`, step 7).
 
 ## What it does, and the API behind it
 
